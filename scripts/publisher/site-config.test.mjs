@@ -93,9 +93,6 @@ test("a layer can change a plugin of the defaults, and is refused one they don't
   )
 })
 
-// Options Quartz reads without listing them in its default configuration.
-const KNOWN_WITHOUT_DEFAULT = new Set(["configuration.links.disableBrokenWikilinks"])
-
 // The fork's defaults only hold while each entry still names something Quartz's defaults have:
 // an option upstream renames, or a plugin it drops, would otherwise leave an entry that silently
 // does nothing, or adds a plugin the image doesn't have.
@@ -111,7 +108,7 @@ test("every entry of the fork's defaults overrides something in Quartz's default
       const here = [...trail, key]
       if (value !== null && typeof value === "object" && !Array.isArray(value)) {
         walk(value, base?.[key] ?? {}, here)
-      } else if (base?.[key] === undefined && !KNOWN_WITHOUT_DEFAULT.has(here.join("."))) {
+      } else if (base?.[key] === undefined) {
         missing.push(here.join("."))
       }
     }

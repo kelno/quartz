@@ -7,9 +7,6 @@
 # on.
 
 configuration:
-  links:
-    # Upstream marks links to pages that aren't on the site as unresolved (dimmed).
-    disableBrokenWikilinks: false
   theme:
     colors:
       # Upstream changed these for WCAG AA contrast, to #727272, #587971 and #7f7f7f.
