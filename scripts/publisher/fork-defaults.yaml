@@ -12,7 +12,7 @@ configuration:
     disableBrokenWikilinks: false
   theme:
     colors:
-      # Upstream darkened these for WCAG AA contrast (#727272, #587971 and #7f7f7f).
+      # Upstream changed these for WCAG AA contrast, to #727272, #587971 and #7f7f7f.
       lightMode:
         gray: "#b8b8b8"
         tertiary: "#84a59d"
