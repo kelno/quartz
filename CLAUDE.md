@@ -2,8 +2,6 @@ This repository is AI-managed. These agent rules apply only to the owner's own a
 
 The repository is public: write everything in it, commit messages and history included, for anyone to read. Nothing about the owner's own setup goes in (domains, server names, paths on their machines, accounts); that belongs to the deployment's infrastructure, which supplies it as settings.
 
-Push only on the owner's explicit yes to that push, after showing them which commits it sends. [P372]
-
 It is Quartz (upstream: `https://github.com/jackyzha0/quartz`, branch `v5`) plus a publisher service that builds a public site from the notes of a private Obsidian vault. How the publisher works and how to run it: `docs/publisher-service.md`.
 
 ## Tenets
@@ -23,7 +21,7 @@ What the publisher must do, set by the owner. They outweigh any technical choice
 
 Keep upstream's files as they are, so a resync stays a plain merge of upstream `v5`. What is this repo's own:
 
-- `scripts/publisher/` (the publisher and its tests, run with `npm run test:publisher`), `Dockerfile.publisher`, `.dockerignore`, `deploy/`, `docs/publisher-service.md` and `docs/decisions/`.
+- `scripts/publisher/` (the publisher and its tests, run with `npm run test:publisher`), `Dockerfile.publisher`, `.github/workflows/publisher-image.yaml` (which builds its image), `.dockerignore`, `deploy/`, `docs/publisher-service.md`, `docs/decisions/` and `content/index.md` (the default home page).
 - `package.json`: the `test:publisher` script.
 - `quartz/static/fonts/` (the default typography's font files, with their licences) and their `@font-face` rules in `quartz/styles/custom.scss`, Quartz's file for a site's own styles.
 - `.gitignore`: `.publisher-work`, the publisher's scratch folder, and `quartz.config.yaml`, which the publisher writes before each build, pointing Quartz to its defaults, then the fork's defaults, then the deployment's configuration layers: a site's configuration belongs to its deployment, not to this repository (D-107). [P376, P755]
