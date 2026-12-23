@@ -27,7 +27,10 @@ export const ATTACHMENTS_FOLDER = "attachments"
 
 const FRONTMATTER_PATTERN = /^---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/
 const WIKILINK_PATTERN = /(!?)\[\[([^\]]+)\]\]/g
-const HTML_REFERENCE_PATTERN = /(?:src|href)=["']([^"']+)["']/gi
+const HTML_REFERENCE_PATTERN = /(?:src|href)=(?:["']([^"']+)["']|([^\s"'<>]+))/gi
+// The separator between a wikilink's target and its label; in a table cell Obsidian writes it
+// escaped, `\|`, since a bare `|` ends the cell.
+const WIKILINK_LABEL_SEPARATOR = /\\?\|/
 const FRONTMATTER_ASSET_FIELDS = ["cover", "image", "socialImage"]
 
 function toPosixPath(value) {
@@ -141,6 +144,17 @@ export const HOME_PAGE_PERMALINK = "index"
 // leads nowhere without showing where the note sits in the vault (D-104).
 export const UNPUBLISHED_LINK_PATH = "not-published"
 
+// Whether an address a note asks for is, or sits under, the path links to unpublished notes lead
+// to, in any spelling Quartz turns into that path.
+function isUnpublishedLinkPath(address) {
+  const first = address.trim().replace(/^\/+/, "").split("/", 1)[0]
+  return (
+    foldPath(first)
+      .replace(/\.(?:md|html)$/, "")
+      .replace(/\s+/g, "-") === UNPUBLISHED_LINK_PATH
+  )
+}
+
 export function checkPermalink(value, permalinkPrefixes = []) {
   if (value === undefined || value === null || value === "") {
     return { reason: "no permalink" }
@@ -162,7 +176,7 @@ export function checkPermalink(value, permalinkPrefixes = []) {
     return { reason: `permalink "${value}" is not a plain relative path` }
   }
 
-  if (foldPath(permalink) === UNPUBLISHED_LINK_PATH) {
+  if (isUnpublishedLinkPath(permalink)) {
     return { reason: `permalink "${value}" is where links to unpublished notes lead` }
   }
   if (foldPath(permalink) === HOME_PAGE_PERMALINK) {
@@ -220,11 +234,16 @@ function extractReferences(body, data) {
         end: node.position.end.offset,
       })
     }
+    // The address of a reference-style link (`[text][ref]`) sits apart from the link, in its
+    // definition.
+    if (node.type === "definition" && typeof node.url === "string") {
+      references.push({ target: node.url, embed: false, syntax: "definition" })
+    }
   })
 
   for (const match of body.matchAll(WIKILINK_PATTERN)) {
     references.push({
-      target: match[2].split("|", 1)[0],
+      target: match[2].split(WIKILINK_LABEL_SEPARATOR, 1)[0],
       embed: match[1] === "!",
       syntax: "wikilink",
       start: match.index,
@@ -233,13 +252,14 @@ function extractReferences(body, data) {
   }
 
   for (const match of body.matchAll(HTML_REFERENCE_PATTERN)) {
-    const start = match.index + match[0].indexOf(match[1], match[0].indexOf("="))
+    const value = match[1] ?? match[2]
+    const start = match.index + match[0].indexOf(value, match[0].indexOf("="))
     references.push({
-      target: match[1],
+      target: value,
       embed: true,
       syntax: "html",
       start,
-      end: start + match[1].length,
+      end: start + value.length,
     })
   }
 
@@ -252,20 +272,43 @@ function fragmentOf(rawTarget) {
   return index >= 0 ? rawTarget.slice(index) : ""
 }
 
-function rewriteWikilink(original, sitePath, isNote, unpublishedName) {
+// The name a link shows when it has no label of its own: the note's name without its folders,
+// which Obsidian would show as written and the site must not (D-103).
+function nameOf(target) {
+  const fragment = fragmentOf(target)
+  const file = fragment ? target.slice(0, -fragment.length) : target
+  return `${path.posix.basename(file.replaceAll("\\", "/")).replace(/\.md$/i, "")}${fragment}`
+}
+
+function splitWikilink(original) {
   const embed = original.startsWith("!") ? "!" : ""
   const inner = original.slice(embed.length + 2, -2)
-  const pipe = inner.indexOf("|")
-  const target = pipe >= 0 ? inner.slice(0, pipe) : inner
-  const label = pipe >= 0 ? inner.slice(pipe + 1) : null
-  if (unpublishedName !== undefined) {
-    // Without a label, Obsidian shows the target as written, folders and heading included: the
-    // published copy shows the note's name alone.
-    return `[[${sitePath}|${label ?? unpublishedName}]]`
+  const separator = inner.match(WIKILINK_LABEL_SEPARATOR)
+  return {
+    embed,
+    target: separator ? inner.slice(0, separator.index) : inner,
+    label: separator ? inner.slice(separator.index + separator[0].length) : null,
+    separator: separator?.[0] ?? null,
   }
-  // A note link keeps the text the reader saw in the vault; an attachment keeps its size option.
-  const shown = label ?? (isNote && !embed ? target : null)
-  return `${embed}[[${sitePath}${fragmentOf(target)}${shown === null ? "" : `|${shown}`}]]`
+}
+
+function rewriteWikilink(original, sitePath, isNote, inTable) {
+  const { embed, target, label, separator } = splitWikilink(original)
+  // A note link keeps the text the reader saw in the vault, short of the note's folders; an
+  // attachment keeps its size option.
+  const shown = label ?? (isNote && !embed ? nameOf(target) : null)
+  const written = separator ?? (inTable ? "\\|" : "|")
+  return `${embed}[[${sitePath}${fragmentOf(target)}${shown === null ? "" : `${written}${shown}`}]]`
+}
+
+/**
+ * A link that leads nowhere, for a note that isn't published or doesn't exist: an inline link to
+ * the root-relative UNPUBLISHED_LINK_PATH, which Quartz resolves to that exact path, where a
+ * wikilink could be matched to a page of the same name elsewhere on the site.
+ */
+function deadLink(label, inTable) {
+  const escaped = label.replace(/[\\[\]]/g, "\\$&")
+  return `[${inTable ? escaped.replace(/(?<!\\)\|/g, "\\|") : escaped}](/${UNPUBLISHED_LINK_PATH})`
 }
 
 function rewriteMarkdownLink(original, sitePath, note, keepFragment) {
@@ -297,20 +340,26 @@ function rewriteMarkdownLink(original, sitePath, note, keepFragment) {
 function rewriteNote(note, rewrites) {
   let body = note.body
   const bodyRewrites = rewrites
-    .filter(({ reference }) => reference.syntax !== "frontmatter")
+    .filter(({ reference }) => reference.start !== undefined)
     .sort((left, right) => right.reference.start - left.reference.start)
-  for (const { reference, sitePath, isNote, unpublishedName } of bodyRewrites) {
+  for (const { reference, sitePath, isNote, leadsNowhere } of bodyRewrites) {
     const original = body.slice(reference.start, reference.end)
+    // A bare `|` elsewhere on the line, outside other wikilinks, means a table row, where a link's
+    // own `|` must be escaped.
+    const lineStart = body.lastIndexOf("\n", reference.start - 1) + 1
+    const lineEnd = body.indexOf("\n", reference.end)
+    const aroundLink =
+      body.slice(lineStart, reference.start) +
+      body.slice(reference.end, lineEnd === -1 ? body.length : lineEnd)
+    const inTable = /(?<!\\)\|/.test(aroundLink.replace(/\[\[[^\]]*\]\]/g, ""))
     let replacement
-    if (reference.syntax === "wikilink") {
-      replacement = rewriteWikilink(original, sitePath, isNote, unpublishedName)
+    if (reference.syntax === "wikilink" && leadsNowhere) {
+      const { target, label } = splitWikilink(original)
+      replacement = deadLink(label ?? nameOf(target).split("#", 1)[0], inTable)
+    } else if (reference.syntax === "wikilink") {
+      replacement = rewriteWikilink(original, sitePath, isNote, inTable)
     } else if (reference.syntax === "markdown") {
-      replacement = rewriteMarkdownLink(
-        original,
-        sitePath,
-        note.relativePath,
-        unpublishedName === undefined,
-      )
+      replacement = rewriteMarkdownLink(original, sitePath, note.relativePath, !leadsNowhere)
     } else {
       replacement = encodeURI(`/${sitePath}`)
     }
@@ -337,9 +386,9 @@ function rewriteNote(note, rewrites) {
 function cleanReferenceTarget(rawTarget) {
   let target = rawTarget.trim()
   if (target.startsWith("![[") && target.endsWith("]]")) {
-    target = target.slice(3, -2).split("|", 1)[0]
+    target = target.slice(3, -2).split(WIKILINK_LABEL_SEPARATOR, 1)[0]
   } else if (target.startsWith("[[") && target.endsWith("]]")) {
-    target = target.slice(2, -2).split("|", 1)[0]
+    target = target.slice(2, -2).split(WIKILINK_LABEL_SEPARATOR, 1)[0]
   }
   if (target.startsWith("<") && target.endsWith(">")) {
     target = target.slice(1, -1)
@@ -418,19 +467,19 @@ function resolveReference(reference, sourceRelativePath, index) {
     }
   }
 
-  if (target.includes("/")) {
-    return { target, file: null }
-  }
-
-  const basenameCandidates = [path.posix.basename(target)]
+  // As in Obsidian, a name or the end of a path is enough: `Plan` or `Project/Plan` for
+  // `Areas/Project/Plan.md`.
+  const endings = [path.posix.normalize(target).replace(/^\/+/, "")]
   if (path.posix.extname(target) === "") {
-    basenameCandidates.push(`${path.posix.basename(target)}.md`)
+    endings.push(`${endings[0]}.md`)
   }
 
   const basenameMatches = new Map()
-  for (const basename of basenameCandidates) {
-    for (const match of index.byBasename.get(foldPath(basename)) ?? []) {
-      basenameMatches.set(match.relativePath, match)
+  for (const ending of endings) {
+    for (const match of index.byBasename.get(foldPath(path.posix.basename(ending))) ?? []) {
+      if (`/${foldPath(match.relativePath)}`.endsWith(`/${foldPath(ending)}`)) {
+        basenameMatches.set(match.relativePath, match)
+      }
     }
   }
 
@@ -493,6 +542,11 @@ export async function createPublicationPlan({
     let sitePath = null
     if (parsed.data.publish === true && parsed.data.draft !== true) {
       const checked = checkPermalink(parsed.data.permalink, permalinkPrefixes)
+      // Quartz publishes a redirect page at each alias.
+      const aliases = [parsed.data.aliases ?? [], parsed.data.alias ?? []].flat()
+      if (aliases.some((alias) => typeof alias === "string" && isUnpublishedLinkPath(alias))) {
+        checked.reason = `an alias is where links to unpublished notes lead`
+      }
       if (checked.reason) {
         warnings.push(`${file.relativePath}: marked publish but not published: ${checked.reason}`)
       } else {
@@ -513,12 +567,29 @@ export async function createPublicationPlan({
   const selectedNotes = [...notes.values()].filter((note) => note.sitePath !== null)
   const selectedFiles = new Map()
 
+  // What a link may name on the site without naming a vault file: a published page by its
+  // permalink, a folder of the site, or a tag page.
+  const siteAddresses = new Set(["tags"])
+  for (const note of selectedNotes) {
+    const segments = foldPath(note.sitePath).split("/")
+    segments.forEach((_, count) => siteAddresses.add(segments.slice(0, count + 1).join("/")))
+  }
+  const isSiteAddress = (target) => {
+    const address = foldPath(target).replace(/^\/+|\/+$/g, "")
+    return siteAddresses.has(address) || address.startsWith("tags/")
+  }
+
   for (const note of selectedNotes) {
     const rewrites = []
     for (const reference of extractReferences(note.body, note.data)) {
       const resolved = resolveReference(reference, note.relativePath, index)
       if (!resolved.target) {
         continue
+      }
+      if (reference.syntax === "definition") {
+        throw new Error(
+          `${note.relativePath}: a reference-style Markdown link to "${resolved.target}" can't be pointed at its published path; write it as an inline link or a wikilink`,
+        )
       }
 
       if (!resolved.file) {
@@ -527,7 +598,18 @@ export async function createPublicationPlan({
             `${note.relativePath}: required local reference "${resolved.target}" could not be resolved`,
           )
         }
+        if (isSiteAddress(resolved.target)) {
+          continue
+        }
+        // It may name a note that was moved or deleted, folders included, so it goes out as a
+        // link that leads nowhere, like a link to an unpublished note (D-104).
         warnings.push(`${note.relativePath}: unresolved note link "${resolved.target}"`)
+        rewrites.push({
+          reference,
+          sitePath: UNPUBLISHED_LINK_PATH,
+          isNote: true,
+          leadsNowhere: true,
+        })
         continue
       }
 
@@ -546,7 +628,7 @@ export async function createPublicationPlan({
             reference,
             sitePath: UNPUBLISHED_LINK_PATH,
             isNote: true,
-            unpublishedName: path.basename(resolved.file.relativePath, ".md"),
+            leadsNowhere: true,
           })
           continue
         }
@@ -598,7 +680,8 @@ export async function createPublicationPlan({
   return {
     vaultRoot: resolvedVaultRoot,
     files,
-    warnings,
+    // A note that links twice to the same unpublished note warns once.
+    warnings: [...new Set(warnings)],
     digest: publicationDigest(files),
   }
 }

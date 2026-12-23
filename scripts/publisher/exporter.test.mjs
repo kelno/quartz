@@ -109,7 +109,7 @@ Still a draft.
   assert.match(published, /!\[Diagram\]\(<\/attachments\/diagram with spaces\.png>\)/)
   assert.match(
     published,
-    /\[\[not-published\|private\]\]/,
+    /\[private\]\(\/not-published\)/,
     "a link to an unpublished note leads nowhere, and shows the note's name alone",
   )
   assert.doesNotMatch(published, /writing\//)
@@ -285,20 +285,89 @@ test("a link to an unpublished note never shows where the note sits in the vault
     "public.md",
     "---\npublish: true\npermalink: blog/public\n---\n" +
       "[[Areas/Secret project/Plan]], [[Areas/Secret project/Plan#Budget|the plan]], " +
-      "[it](Areas/Secret%20project/Plan.md#Budget) and [[Plan]].\n",
+      "[it](Areas/Secret%20project/Plan.md#Budget), [[Plan]], [[Secret project/Plan]] " +
+      "and [[Areas/Secret project/Gone]].\n\n" +
+      "| a | b |\n| - | - |\n| [[Areas/Secret project/Plan\\|in a table]] | [[Plan]] |\n",
   )
-  await fixture.write("taken.md", "---\npublish: true\npermalink: not-published\n---\nNo.\n")
 
-  const plan = await fixture.publish()
+  await fixture.publish()
   const published = await fixture.read("blog/public.md")
   assert.match(
     published,
-    /\[\[not-published\|Plan\]\], \[\[not-published\|the plan\]\], \[it\]\(\/not-published\) and \[\[not-published\|Plan\]\]\./,
+    /\[Plan\]\(\/not-published\), \[the plan\]\(\/not-published\), \[it\]\(\/not-published\), \[Plan\]\(\/not-published\), \[Plan\]\(\/not-published\) and \[Gone\]\(\/not-published\)\./,
   )
+  assert.match(published, /\| \[in a table\]\(\/not-published\) \| \[Plan\]\(\/not-published\) \|/)
   assert.doesNotMatch(published, /Secret|Areas|Budget/)
-  // The path those links lead to stays free, so they never land on a page.
-  await assert.rejects(fixture.read("not-published.md"))
-  assert.ok(
-    plan.warnings.some((warning) => /taken\.md: marked publish but not published/.test(warning)),
+})
+
+test("a link to a published note shows its name, never its folders, and keeps a table whole", async () => {
+  const fixture = await createFixture()
+  await fixture.write("Areas/Pub/Other.md", "---\npublish: true\npermalink: blog/other\n---\n")
+  await fixture.write(
+    "public.md",
+    "---\npublish: true\npermalink: blog/public\n---\n" +
+      "[[Areas/Pub/Other]] and [[Pub/Other#Part]].\n\n" +
+      "| a | b |\n| - | - |\n| [[Areas/Pub/Other\\|labelled]] | [[Other]] |\n",
   )
+
+  await fixture.publish()
+  const published = await fixture.read("blog/public.md")
+  assert.match(published, /\[\[blog\/other\|Other\]\] and \[\[blog\/other#Part\|Other#Part\]\]\./)
+  assert.match(published, /\| \[\[blog\/other\\\|labelled\]\] \| \[\[blog\/other\\\|Other\]\] \|/)
+  assert.doesNotMatch(published, /Areas|Pub\//)
+})
+
+test("a link may name a page, a folder or a tag of the site", async () => {
+  const fixture = await createFixture()
+  await fixture.write("other.md", "---\npublish: true\npermalink: blog/deep/other\n---\n")
+  const links = "[[blog/]], [[blog/deep]], [[blog/deep/other|by permalink]], [[tags/idea]]"
+  await fixture.write("public.md", `---\npublish: true\npermalink: blog/public\n---\n${links}.\n`)
+
+  const plan = await fixture.publish()
+  assert.ok((await fixture.read("blog/public.md")).includes(links))
+  assert.deepEqual(plan.warnings, [])
+})
+
+test("nothing can be published where links to unpublished notes lead", async () => {
+  const fixture = await createFixture()
+  await fixture.write("a.md", "---\npublish: true\npermalink: not-published\n---\n")
+  await fixture.write("b.md", "---\npublish: true\npermalink: Not Published/index\n---\n")
+  await fixture.write(
+    "c.md",
+    "---\npublish: true\npermalink: blog/c\naliases: [not-published]\n---\n",
+  )
+  await fixture.write("d.md", "---\npublish: true\npermalink: blog/not-published\n---\n")
+
+  const plan = await fixture.publish()
+  assert.deepEqual(
+    plan.files.map((file) => file.publishedPath),
+    ["blog/not-published.md"],
+    "elsewhere the name is free: a dead link is root-relative, so it can't land there",
+  )
+  assert.equal(
+    plan.warnings.filter((warning) => /marked publish but not published/.test(warning)).length,
+    3,
+  )
+})
+
+test("fails closed on a reference-style link or an HTML link to a vault file", async () => {
+  const fixture = await createFixture()
+  await fixture.write("Areas/Secret/Plan.md", "Private.\n")
+  await fixture.write(
+    "public.md",
+    "---\npublish: true\npermalink: blog/public\n---\n[text][r1] and [site][r2]\n\n" +
+      "[r1]: Areas/Secret/Plan.md\n[r2]: https://example.org/\n",
+  )
+
+  await assert.rejects(
+    fixture.publish(),
+    /reference-style Markdown link to "Areas\/Secret\/Plan\.md"/,
+  )
+
+  // An HTML attribute, quoted or not, counts as an embed of the file it names.
+  await fixture.write(
+    "public.md",
+    "---\npublish: true\npermalink: blog/public\n---\n<a href=Areas/Secret/Plan.md>raw</a>\n",
+  )
+  await assert.rejects(fixture.publish(), /unpublished Markdown note "Areas\/Secret\/Plan\.md"/)
 })

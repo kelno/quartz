@@ -22,15 +22,21 @@ note, the default home page stays.
 
 In that copy, every link or embed that points to a published note or an attachment is rewritten
 to its site path (`[[Design notes]]` becomes `[[articles/design|Design notes]]`, keeping the text
-the reader sees). A link to a note that is not published is pointed at
-`not-published`, a path where nothing is ever published, without the note's folders or heading: on
-the site it shows dimmed, as an unresolved link, and leads to the 404 page, an honest sign of a
-publishing mistake (D-104). Without a label of its own, it shows the note's name.
+the reader sees). A link to a published note shows its label, or else
+the note's name, never the folders it was written with.
+
+A link to a note that is not published, or that doesn't exist, becomes a link to `/not-published`,
+an address where nothing is ever published, without the note's folders or heading: on the site it
+shows dimmed, as an unresolved link, and leads to the 404 page, an honest sign of a publishing
+mistake (D-104). Without a label of its own, it shows the note's name. A link can also name
+something of the site that is no vault file, such as `[[blog/]]` for a folder of the site, a
+published page by its permalink or a tag page (`[[tags/idea]]`), and is then left as written.
 
 A note marked `publish: true` is refused, left unpublished with a warning in the log, when:
 
 - it has no `permalink`, or the permalink is not a plain relative path (no `..`, no empty part);
-- its permalink is `not-published`, where links to unpublished notes lead;
+- its permalink is, or sits under, `not-published`, where links to unpublished notes lead, or one
+  of its `aliases` is;
 - `PUBLISH_PERMALINK_PREFIXES` is set (for example `blog,articles`) and the permalink does not
   start with one of those folders followed by a page name. Each prefix is a part of the site,
   with its own listing page.
@@ -53,7 +59,9 @@ It deliberately fails the build when:
 
 - a required local attachment cannot be resolved;
 - a short attachment name is ambiguous;
-- a published note transcludes an unpublished Markdown note;
+- a published note transcludes an unpublished Markdown note, or names one in an HTML `src` or
+  `href`;
+- a reference-style Markdown link (`[text][ref]`) names a vault file;
 - two files would be published at the same site path (two permalinks that differ only by case,
   or two attachments with the same file name in different folders); or
 - a selected source file changes while the publication snapshot is being copied.
@@ -196,11 +204,13 @@ plugins:
 Set at least `baseUrl` to the public hostname, so RSS, sitemap and social metadata use the correct
 canonical URL.
 
-To serve the fonts from the site itself, so visitors' browsers never contact Google Fonts (D-108),
-set `configuration.theme.fontOrigin: local`; Quartz's font loading follows it unless
-`configuration.fonts.fontOrigin` says otherwise. The fonts of
-the default typography are in `quartz/static/fonts` (with their licences), declared in
-`quartz/styles/custom.scss`; another font needs its files there and its own `@font-face` rules.
+A visitor's browser contacts only the site itself (D-108), and the fork's defaults see to it:
+fonts come from the site (`configuration.theme.fontOrigin: local`), there is no analytics script,
+and the maths and graph plugins, which load files from a CDN, are off. The fonts of the default
+typography are in `quartz/static/fonts` (with their licences), declared in
+`quartz/styles/custom.scss`; another font needs its files there and its own `@font-face` rules. To
+check a built site, run `node scripts/publisher/outside-loads.mjs <site folder>`, as every build of
+the image does.
 
 ## Manual one-shot validation
 

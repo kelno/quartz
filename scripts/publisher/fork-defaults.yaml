@@ -2,6 +2,14 @@
 # publisher builds: it is merged right after them, before the deployment's layers, which can
 # override it (D-107). Each entry says how a deployment's layer switches it back on.
 
+configuration:
+  # A visitor's browser contacts only the site (D-108), so no analytics script, where Quartz's
+  # default sends each visit to plausible.io, and fonts from the site's own files, where the
+  # default loads them from Google Fonts. A layer changes either by setting it.
+  analytics: null
+  theme:
+    fontOrigin: local
+
 plugins:
   # An upstream feature the fork's owner has not switched on (D-110); removing the entry switches
   # it on for every site.
