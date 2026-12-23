@@ -168,24 +168,29 @@ plugins:
     enabled: false
 ```
 
-- Maps merge key by key. Any other value, a list included, replaces the one before it whole.
-- `plugins` merges by `source`: a layer changes only the fields it names in that plugin's entry. It
-  can't add a plugin the defaults don't list, since plugins are installed when the image is built;
-  such a layer fails the build.
+- The merge rules are Quartz's own, in `docs/configuration.md`, "Extending the default
+  configuration". In short: maps merge key by key, any other value, a list included, replaces the
+  one before it whole, and `null` removes a setting, so that Quartz's built-in value applies
+  (`analytics: null` means no analytics).
+- A plugin entry changes only the fields it names in that plugin's entry. A layer can't add a
+  plugin the defaults don't list, since plugins are installed when the image is built; such a layer
+  fails the build.
+- To switch on a feature the fork keeps off, set it in a layer to the value the comment in
+  `scripts/publisher/fork-defaults.yaml` gives.
 - A layer file that doesn't exist counts as empty, and JSON works too, being YAML.
 - The layers are read at every scan: a change to one rebuilds the site, after the same stable scans
   as a note, without restarting the service. An invalid layer fails the build, reported by its line
   and column, and the site keeps its last release.
 - Mount the folder holding the layers rather than each file, so a layer can be created or replaced
-  while the service runs. With `QUARTZ_CONFIG_LAYERS` set, don't mount a `quartz.config.yaml` into
-  the container: the publisher writes that file itself. Without it, Quartz reads
-  `/usr/src/app/quartz.config.yaml` if one is mounted, or else its defaults.
+  while the service runs. Don't mount a `quartz.config.yaml` into the container: the publisher
+  writes that file itself, with or without layers.
 
 Set at least `baseUrl` to the public hostname, so RSS, sitemap and social metadata use the correct
 canonical URL.
 
-To serve the fonts from the site itself, so visitors' browsers never contact Google Fonts (D-108), set both
-`configuration.theme.fontOrigin: local` and `configuration.fonts.fontOrigin: local`. The fonts of
+To serve the fonts from the site itself, so visitors' browsers never contact Google Fonts (D-108),
+set `configuration.theme.fontOrigin: local`; Quartz's font loading follows it unless
+`configuration.fonts.fontOrigin` says otherwise. The fonts of
 the default typography are in `quartz/static/fonts` (with their licences), declared in
 `quartz/styles/custom.scss`; another font needs its files there and its own `@font-face` rules.
 
