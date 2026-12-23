@@ -1,106 +1,126 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 
 import { parse as parseYaml } from "yaml"
 
-import { assembleSiteConfig, mergeSiteConfig } from "./site-config.mjs"
+import { assembleSiteConfig, FORK_DEFAULTS_FILE } from "./site-config.mjs"
 
-const base = {
-  configuration: {
-    pageTitle: "Quartz",
-    analytics: { provider: "plausible" },
-    theme: { fontOrigin: "googleFonts", typography: { header: "A", body: "B" } },
-    ignorePatterns: ["private", "templates"],
-  },
-  plugins: [
-    { source: "one", enabled: true, options: { keep: 1, change: 1 } },
-    { source: { repo: "x/two" }, enabled: false },
-  ],
-}
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 
-test("layers merge in order: maps key by key, other values and lists replaced whole", () => {
-  const merged = mergeSiteConfig(base, [
-    { name: "site", data: { configuration: { pageTitle: "Site", analytics: null } } },
-    {
-      name: "local",
-      data: {
-        configuration: {
-          pageTitle: "Local",
-          theme: { typography: { body: "C" } },
-          ignorePatterns: ["drafts"],
-        },
-      },
-    },
-  ])
-
-  assert.equal(merged.configuration.pageTitle, "Local")
-  assert.equal(merged.configuration.analytics, null)
-  assert.deepEqual(merged.configuration.theme, {
-    fontOrigin: "googleFonts",
-    typography: { header: "A", body: "C" },
-  })
-  assert.deepEqual(merged.configuration.ignorePatterns, ["drafts"])
-  assert.equal(base.configuration.pageTitle, "Quartz", "the base is left unchanged")
-})
-
-test("the plugin list merges by source, and refuses a plugin the defaults don't list", () => {
-  const merged = mergeSiteConfig(base, [
-    { name: "site", data: { plugins: [{ source: "one", options: { change: 2 } }] } },
-    { name: "local", data: { plugins: [{ source: { repo: "x/two" }, enabled: true }] } },
-  ])
-  assert.deepEqual(merged.plugins, [
-    { source: "one", enabled: true, options: { keep: 1, change: 2 } },
-    { source: { repo: "x/two" }, enabled: true },
-  ])
-
-  assert.throws(
-    () => mergeSiteConfig(base, [{ name: "local", data: { plugins: [{ source: "three" }] } }]),
-    /local: plugin "three" is not in quartz.config.default.yaml/,
-  )
-  assert.throws(
-    () => mergeSiteConfig(base, [{ name: "local", data: ["not", "a", "map"] }]),
-    /local: a configuration layer must be a map/,
-  )
-})
-
-test("assembling reads the defaults and the layers; a missing or empty layer counts as empty", async (t) => {
+// A project folder holding only what assembling reads: Quartz's defaults, here with one plugin.
+async function temporaryProject(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "publisher-config-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   await writeFile(
     path.join(root, "quartz.config.default.yaml"),
-    "configuration:\n  pageTitle: Quartz\n  baseUrl: example.org\n",
+    'plugins:\n  - source: "one"\n    enabled: true\n',
   )
-  // JSON is YAML: a deployment may generate its layer as JSON.
-  await writeFile(
-    path.join(root, "site.json"),
-    JSON.stringify({ configuration: { baseUrl: "a.b" } }),
-  )
-  await writeFile(path.join(root, "empty.yaml"), "")
+  return root
+}
 
-  const text = await assembleSiteConfig({
+test("the written configuration extends Quartz's defaults, the fork's, then the layers that exist", async (t) => {
+  const root = await temporaryProject(t)
+  // JSON is YAML: a deployment may generate its layer as JSON.
+  await writeFile(path.join(root, "site.yaml"), JSON.stringify({ configuration: {} }))
+  await writeFile(path.join(root, "empty.yaml"), "# nothing yet\n")
+
+  const { text } = await assembleSiteConfig({
     projectRoot: root,
     layerPaths: [
-      path.join(root, "site.json"),
-      path.join(root, "empty.yaml"),
+      path.join(root, "site.yaml"),
       path.join(root, "absent.yaml"),
+      path.join(root, "empty.yaml"),
     ],
   })
-  assert.deepEqual(parseYaml(text), { configuration: { pageTitle: "Quartz", baseUrl: "a.b" } })
-  assert.match(text, /^# Assembled by the publisher/)
+  assert.deepEqual(parseYaml(text), {
+    extends: [
+      "default",
+      path.join(root, FORK_DEFAULTS_FILE),
+      path.join(root, "site.yaml"),
+      path.join(root, "empty.yaml"),
+    ],
+  })
+  assert.match(text, /^# Written by the publisher/)
+})
+
+test("the digest follows a layer's content, and a layer appearing", async (t) => {
+  const root = await temporaryProject(t)
+  const layer = path.join(root, "local.yaml")
+  const digest = async () =>
+    (await assembleSiteConfig({ projectRoot: root, layerPaths: [layer] })).digest
+
+  const absent = await digest()
+  await writeFile(layer, "configuration:\n  pageTitle: One\n")
+  const first = await digest()
+  assert.equal(await digest(), first)
+  await writeFile(layer, "configuration:\n  pageTitle: Two\n")
+  const second = await digest()
+
+  assert.equal(new Set([absent, first, second]).size, 3)
 })
 
 test("an invalid layer is reported by its position, never by its text", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "publisher-config-"))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  await writeFile(path.join(root, "quartz.config.default.yaml"), "configuration: {}\n")
+  const root = await temporaryProject(t)
   await writeFile(path.join(root, "local.yaml"), "configuration:\n  pageTitle: secret: words\n")
+  await writeFile(path.join(root, "list.yaml"), "- not\n- a map\n")
 
   await assert.rejects(
     assembleSiteConfig({ projectRoot: root, layerPaths: [path.join(root, "local.yaml")] }),
     (error) =>
       /local\.yaml: invalid YAML at line 2/.test(error.message) && !/secret/.test(error.message),
   )
+  await assert.rejects(
+    assembleSiteConfig({ projectRoot: root, layerPaths: [path.join(root, "list.yaml")] }),
+    /list\.yaml: a configuration layer must be a map/,
+  )
+})
+
+test("a layer can change a plugin of the defaults, and is refused one they don't list", async (t) => {
+  const root = await temporaryProject(t)
+  const layer = path.join(root, "local.yaml")
+
+  await writeFile(layer, 'plugins:\n  - source: "one"\n    enabled: false\n')
+  await assembleSiteConfig({ projectRoot: root, layerPaths: [layer] })
+
+  await writeFile(layer, 'plugins:\n  - source: "three"\n    enabled: true\n')
+  await assert.rejects(
+    assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
+    /local\.yaml: plugin "three" is not in quartz\.config\.default\.yaml/,
+  )
+})
+
+// Options Quartz reads without listing them in its default configuration.
+const KNOWN_WITHOUT_DEFAULT = new Set(["configuration.links.disableBrokenWikilinks"])
+
+// The fork's defaults only hold while each entry still names something Quartz's defaults have:
+// an option upstream renames, or a plugin it drops, would otherwise leave an entry that silently
+// does nothing, or adds a plugin the image doesn't have.
+test("every entry of the fork's defaults overrides something in Quartz's defaults", async () => {
+  const read = async (file) => parseYaml(await readFile(path.join(repositoryRoot, file), "utf8"))
+  const defaults = await read("quartz.config.default.yaml")
+  const fork = await read(FORK_DEFAULTS_FILE)
+
+  const { plugins = [], ...maps } = fork
+  const missing = []
+  const walk = (overlay, base, trail) => {
+    for (const [key, value] of Object.entries(overlay)) {
+      const here = [...trail, key]
+      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+        walk(value, base?.[key] ?? {}, here)
+      } else if (base?.[key] === undefined && !KNOWN_WITHOUT_DEFAULT.has(here.join("."))) {
+        missing.push(here.join("."))
+      }
+    }
+  }
+  walk(maps, defaults, [])
+  for (const plugin of plugins) {
+    if (!defaults.plugins.some((entry) => entry.source === plugin.source)) {
+      missing.push(`plugins: ${plugin.source}`)
+    }
+  }
+  assert.deepEqual(missing, [])
 })

@@ -23,7 +23,7 @@ import {
   materializePublication,
   readPermalinkPrefixes,
 } from "./exporter.mjs"
-import { assembleSiteConfig, SITE_CONFIG_FILE } from "./site-config.mjs"
+import { assembleSiteConfig, FORK_DEFAULTS_FILE, SITE_CONFIG_FILE } from "./site-config.mjs"
 
 const RELEASE_ID_PATTERN = /^[a-f\d]{64}$/
 const TEMPORARY_RELEASE_PATTERN = /^\.([a-f\d]{64})\.(\d+)\.tmp$/
@@ -118,15 +118,14 @@ async function hashTree(hash, root, label) {
   }
 }
 
-export async function createBuildDigest({ projectRoot, baseContentRoot, configLayers = [] }) {
+export async function createBuildDigest({ projectRoot, baseContentRoot }) {
   const hash = createHash("sha256")
   const inputs = [
     [path.join(projectRoot, "package.json"), "package.json"],
     [path.join(projectRoot, "package-lock.json"), "package-lock.json"],
-    // With configuration layers, the publisher writes this file itself and hashes what it writes.
-    ...(configLayers.length > 0
-      ? [[path.join(projectRoot, "quartz.config.default.yaml"), "quartz.config.default.yaml"]]
-      : [[path.join(projectRoot, SITE_CONFIG_FILE), SITE_CONFIG_FILE]]),
+    // The publisher writes quartz.config.yaml itself, from this file and the layers, whose digest
+    // is added at each scan.
+    [path.join(projectRoot, "quartz.config.default.yaml"), "quartz.config.default.yaml"],
     [path.join(projectRoot, "quartz.ts"), "quartz.ts"],
     [path.join(projectRoot, "quartz"), "quartz"],
     [path.join(projectRoot, ".quartz", "plugins", "index.ts"), ".quartz/plugins/index.ts"],
@@ -141,23 +140,24 @@ export async function createBuildDigest({ projectRoot, baseContentRoot, configLa
 }
 
 function withSiteConfig(buildDigest, siteConfig) {
-  if (siteConfig === null) {
-    return buildDigest
-  }
-  return createHash("sha256").update(buildDigest).update("\0").update(siteConfig).digest("hex")
+  return createHash("sha256")
+    .update(buildDigest)
+    .update("\0")
+    .update(siteConfig.digest)
+    .digest("hex")
 }
 
 async function writeSiteConfig(projectRoot, siteConfig) {
   const target = path.join(projectRoot, SITE_CONFIG_FILE)
   const temporary = path.join(projectRoot, `.${SITE_CONFIG_FILE}.${process.pid}.tmp`)
-  await writeFile(temporary, siteConfig)
+  await writeFile(temporary, siteConfig.text)
   try {
     await rename(temporary, target)
   } catch (error) {
     await rm(temporary, { force: true })
     throw new Error(
-      `cannot write ${target} (${error.code}): with QUARTZ_CONFIG_LAYERS, the publisher writes ` +
-        `this file itself, so it must not be mounted`,
+      `cannot write ${target} (${error.code}): the publisher writes this file itself, so it ` +
+        `must not be mounted`,
     )
   }
 }
@@ -315,9 +315,7 @@ async function publishRelease({ config, plan, buildDigest, siteConfig, releaseId
 
     await rm(projectContent, { recursive: true, force: true })
     await rename(stagedContent, projectContent)
-    if (siteConfig !== null) {
-      await writeSiteConfig(config.projectRoot, siteConfig)
-    }
+    await writeSiteConfig(config.projectRoot, siteConfig)
     await runQuartzBuild({ projectRoot: config.projectRoot, outputDirectory: temporaryRelease })
     await access(path.join(temporaryRelease, "index.html"))
     await rename(temporaryRelease, finalRelease)
@@ -418,9 +416,9 @@ export async function runService(environment = process.env) {
     `polling ${config.vaultRoot} every ${config.pollIntervalMs / 1000}s; ` +
       `requiring ${config.stableScans} stable scan(s)`,
   )
-  if (config.configLayers.length > 0) {
-    log(`site configuration: Quartz's defaults, then ${config.configLayers.join(", ")}`)
-  }
+  log(
+    `site configuration: Quartz's defaults, then ${[FORK_DEFAULTS_FILE, ...config.configLayers].join(", ")}`,
+  )
 
   while (!stopping) {
     try {
@@ -435,13 +433,10 @@ export async function runService(environment = process.env) {
       previousWarnings = new Set(plan.warnings)
 
       // Re-read at every scan, so a change to a layer rebuilds the site without a restart (D-107).
-      const siteConfig =
-        config.configLayers.length > 0
-          ? await assembleSiteConfig({
-              projectRoot: config.projectRoot,
-              layerPaths: config.configLayers,
-            })
-          : null
+      const siteConfig = await assembleSiteConfig({
+        projectRoot: config.projectRoot,
+        layerPaths: config.configLayers,
+      })
       const scanBuildDigest = withSiteConfig(buildDigest, siteConfig)
       const releaseId = createReleaseId({
         publicationDigest: plan.digest,

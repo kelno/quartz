@@ -150,11 +150,13 @@ server {
 ## Configure the site
 
 The site's Quartz configuration is not part of this repository (D-107). Quartz reads one file,
-`quartz.config.yaml`; the publisher writes it before each build from layers: Quartz's defaults
-(`quartz.config.default.yaml`, in the image), then each file listed in `QUARTZ_CONFIG_LAYERS`, in
-order, each one overriding the previous. A deployment can, for example, write a few settings of its
-own in one layer and leave the next one for the site's owner to edit on the server. A layer only
-holds what it changes:
+`quartz.config.yaml`, which the publisher writes before each build. That file only lists the
+configurations Quartz merges, with its `extends`, each one overriding the previous: Quartz's
+defaults (`quartz.config.default.yaml`, in the image), the fork's own
+(`scripts/publisher/fork-defaults.yaml`, the upstream features this fork keeps switched off, D-110),
+then each file listed in `QUARTZ_CONFIG_LAYERS`, in order. A deployment can, for example, write a few
+settings of its own in one layer and leave the next one for the site's owner to edit on the server.
+A layer only holds what it changes:
 
 ```yaml
 configuration:

@@ -13,3 +13,4 @@ These records are the fork's own, numbered from D-101 so they never collide with
 - [D-107](D-107.md) The site's configuration belongs to the deployment
 - [D-108](D-108.md) Fonts served from the site
 - [D-109](D-109.md) A public repository and a public image
+- [D-110](D-110.md) Upstream features the owner has not switched on
