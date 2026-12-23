@@ -4,8 +4,10 @@ import { createRequire } from "node:module"
 import { h } from "preact"
 import { FontsConfig, FontSpecification } from "../../cfg"
 import { BuildCtx } from "../../util/ctx"
+import { isOffline } from "../../util/offline"
 import { FilePath, FullSlug, pathToRoot } from "../../util/path"
 import { CSSResource } from "../../util/resources"
+import { fallbackFonts, withFallback } from "./fontFallbacks"
 import { QuartzEmitterPlugin } from "../types"
 
 /**
@@ -23,7 +25,7 @@ import { QuartzEmitterPlugin } from "../types"
 
 const HEADING_LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const
 type HeadingLevel = (typeof HEADING_LEVELS)[number]
-type FontRole = "title" | "header" | "body" | "code"
+type FontRole = "title" | "header" | "body" | "code" | "interface"
 
 export const SELF_HOSTED_STYLESHEET = "static/fonts/quartz-fonts.css"
 export const QUARTZ_DEFAULT_HEADER = "Schibsted Grotesk"
@@ -40,12 +42,14 @@ const DEFAULT_WEIGHTS: Record<FontRole, number[]> = {
   header: [400, 700],
   body: [400, 600],
   code: [400, 600],
+  interface: [400, 600],
 }
 const DEFAULT_ITALIC: Record<FontRole, boolean> = {
   title: false,
   header: false,
   body: true,
   code: false,
+  interface: false,
 }
 
 /** Option defaults; every key is listed so unknown options can be reported. */
@@ -62,7 +66,25 @@ export const fontsDefaults: Record<string, unknown> = {
   h5: undefined,
   h6: undefined,
   useThemeFonts: true,
-  fontOrigin: "googleFonts",
+  // unset: follows configuration.theme (see fontOriginOf)
+  fontOrigin: undefined,
+}
+
+type FontOrigin = NonNullable<FontsConfig["fontOrigin"]>
+type ThemeFontSettings = { fontOrigin?: string; cdnCaching?: boolean } | undefined
+
+const themeOf = (ctx: BuildCtx | undefined) => ctx?.cfg?.configuration?.theme as ThemeFontSettings
+
+/**
+ * Where the fonts load from: `fontOrigin`, or, unset, what `configuration.theme` says
+ * (`fontOrigin: local` → nothing, `cdnCaching: false` → downloaded at build time, else Google
+ * Fonts). While this plugin is on it loads every font, and Quartz itself loads none (#2741).
+ */
+export function fontOriginOf(options: FontsConfig, theme: ThemeFontSettings): FontOrigin {
+  if (options.fontOrigin) return options.fontOrigin
+  if (theme?.fontOrigin === "local") return "local"
+  if (theme?.cdnCaching === false) return "selfHosted"
+  return "googleFonts"
 }
 
 // ---- font registry (theme plugins) -------------------------------------------
@@ -107,13 +129,20 @@ export function readConfiguredTypography(ctx: BuildCtx | undefined): ConfiguredT
   return result
 }
 
-/** Options first, then `configuration.theme.typography`, then Quartz's defaults. */
+/**
+ * Options first, then `configuration.theme.typography`, then Quartz's defaults. The interface
+ * and per-heading fonts exist only as options.
+ */
 export function resolveFontSpecs(options: FontsConfig, typography: ConfiguredTypography) {
   return {
     title: options.title ?? typography.title,
     header: options.header ?? typography.header ?? QUARTZ_DEFAULT_HEADER,
     body: options.body ?? typography.body ?? QUARTZ_DEFAULT_BODY,
     code: options.code ?? typography.code ?? QUARTZ_DEFAULT_CODE,
+    interface: options.interface,
+    headings: HEADING_LEVELS.map((l) => options[l]).filter(
+      (spec): spec is FontSpecification => spec !== undefined,
+    ),
   }
 }
 
@@ -140,20 +169,16 @@ function mergeInto(map: Map<string, MergedFont>, role: FontRole, spec: FontSpeci
   }
 }
 
+/** Google Fonts css2 `family` value; a single weight still names its axis unless it's 400. */
 function formatMerged(entry: MergedFont): string {
   const weights = [...entry.weights].sort((a, b) => a - b)
-  const features: string[] = []
-  if (entry.italic) features.push("ital")
-  if (weights.length > 1) {
-    const spec = entry.italic
-      ? weights
-          .flatMap((w) => [`0,${w}`, `1,${w}`])
-          .sort()
-          .join(";")
-      : weights.join(";")
-    features.push(`wght@${spec}`)
+  const defaultWeight = weights.length === 1 && weights[0] === 400
+  if (entry.italic) {
+    if (defaultWeight) return `${entry.name}:ital@0;1`
+    const tuples = [...weights.map((w) => `0,${w}`), ...weights.map((w) => `1,${w}`)]
+    return `${entry.name}:ital,wght@${tuples.join(";")}`
   }
-  return features.length > 0 ? `${entry.name}:${features.join(",")}` : entry.name
+  return defaultWeight ? entry.name : `${entry.name}:wght@${weights.join(";")}`
 }
 
 export function googleFontHref(fonts: ReturnType<typeof resolveFontSpecs>): string {
@@ -162,6 +187,8 @@ export function googleFontHref(fonts: ReturnType<typeof resolveFontSpecs>): stri
   mergeInto(merged, "body", fonts.body)
   mergeInto(merged, "code", fonts.code)
   if (fonts.title) mergeInto(merged, "title", fonts.title)
+  if (fonts.interface) mergeInto(merged, "interface", fonts.interface)
+  for (const spec of fonts.headings) mergeInto(merged, "header", spec)
   const params = [...merged.values()]
     .map(formatMerged)
     .map((f) => `family=${encodeURIComponent(f)}`)
@@ -218,6 +245,7 @@ function validate(options: FontsConfig) {
   check("header", options.header, "header")
   check("body", options.body, "body")
   check("code", options.code, "code")
+  check("interface", options.interface, "interface")
   for (const level of HEADING_LEVELS) check(level, options[level], "header")
 }
 
@@ -310,45 +338,103 @@ export function buildLayeredCSS(fonts: ResolvedFonts, options: FontsConfig, them
   ].join("\n")
 }
 
-/** Unlayered heading fonts beat every layer; with a theme, only explicitly configured ones. */
+/** Obsidian's override variables for the body, interface and code roles. */
+const OBSIDIAN_OVERRIDES: [string, "body" | "interface" | "code"][] = [
+  ["--font-text-override", "body"],
+  ["--font-interface-override", "interface"],
+  ["--font-monospace-override", "code"],
+]
+
+/**
+ * Unlayered heading fonts beat every layer; with a theme, only explicitly configured ones.
+ *
+ * Explicitly configured body/interface/code fonts also go to Obsidian's `--font-*-override`
+ * variables on `body`: an Obsidian theme's app.css sets `--font-text` and friends on `body`
+ * itself, so the `:root` values from {@link buildLayeredCSS} never reach the page. This holds
+ * whether or not the theme registers its fonts (with `themeFonts: false` it maps the overrides
+ * to Quartz's font variables on `body`), so the selector is `html body`, which wins over a
+ * theme's `body` rule regardless of stylesheet order. Without an Obsidian theme nothing reads
+ * the overrides.
+ */
 export function buildUnlayeredCSS(
   fonts: ResolvedFonts,
   options: FontsConfig,
   themeActive: boolean,
 ) {
-  return HEADING_LEVELS.filter((l) => !themeActive || isExplicit(options, l))
-    .map((l) => `${l} { font-family: ${fonts[l]}; }`)
-    .join("\n")
+  const rules = HEADING_LEVELS.filter((l) => !themeActive || isExplicit(options, l)).map(
+    (l) => `${l} { font-family: ${fonts[l]}; }`,
+  )
+  const overrides = OBSIDIAN_OVERRIDES.filter(([, key]) => options[key] !== undefined).map(
+    ([name, key]) => `  ${name}: ${fonts[key]};`,
+  )
+  if (overrides.length > 0) rules.push(["html body {", ...overrides, "}"].join("\n"))
+  return rules.join("\n")
+}
+
+/**
+ * Metric-adjusted fallbacks (see ./fontFallbacks) for the fonts this built-in loads from Google
+ * Fonts or self-hosts: each font variable that starts with one of them gets its fallback family
+ * right after it, plus the fallback `@font-face` rules. Locally installed fonts (`fontOrigin:
+ * "local"`) don't swap in, so they get none.
+ */
+export function withFallbackFonts(
+  fonts: ResolvedFonts,
+  specs: ReturnType<typeof resolveFontSpecs>,
+  origin: FontOrigin,
+  load?: Parameters<typeof fallbackFonts>[1],
+): { fonts: ResolvedFonts; fallbackCss: string } {
+  if (origin === "local") return { fonts, fallbackCss: "" }
+  const loaded = [
+    specs.header,
+    specs.body,
+    specs.code,
+    specs.title,
+    specs.interface,
+    ...specs.headings,
+  ]
+    .filter((spec): spec is FontSpecification => spec !== undefined)
+    .map(fontName)
+  const fallbacks = fallbackFonts(loaded, load)
+  if (fallbacks.size === 0) return { fonts, fallbackCss: "" }
+  const adjusted = Object.fromEntries(
+    Object.entries(fonts).map(([role, value]) => [role, withFallback(value, fallbacks)]),
+  ) as ResolvedFonts
+  const fallbackCss = [...fallbacks.values()].map((f) => f.css).join("\n")
+  return { fonts: adjusted, fallbackCss }
 }
 
 // ---- plugin ------------------------------------------------------------------------
 
 export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
   const options: FontsConfig = { ...fontsDefaults, ...userOpts }
-  if (options.fontOrigin === "googleFonts") validate(options)
+  // an offline build (`--offline`, util/offline.ts) self-hosts what would load from Google
+  // Fonts, so the site has its fonts without a network
+  const originFor = (ctx: BuildCtx): FontOrigin => {
+    const origin = fontOriginOf(options, themeOf(ctx))
+    return origin === "googleFonts" && isOffline(ctx.argv) ? "selfHosted" : origin
+  }
+  if (options.fontOrigin === undefined || options.fontOrigin === "googleFonts") validate(options)
 
   return {
     name: "Fonts",
     externalResources(ctx) {
       const typography = readConfiguredTypography(ctx)
-      const fonts = resolveFonts(options, typography)
+      const origin = originFor(ctx)
+      const { fonts, fallbackCss } = withFallbackFonts(
+        resolveFonts(options, typography),
+        resolveFontSpecs(options, typography),
+        origin,
+      )
       const themeActive = options.useThemeFonts !== false && readFontRegistry() !== undefined
       const css: CSSResource[] = [
         { content: buildLayeredCSS(fonts, options, themeActive), inline: true },
       ]
       const unlayered = buildUnlayeredCSS(fonts, options, themeActive)
       if (unlayered) css.push({ content: unlayered, inline: true })
+      if (fallbackCss) css.push({ content: fallbackCss, inline: true })
 
       let additionalHead: unknown[] = []
-      // Quartz's <Head> already links configuration.theme.typography from Google Fonts when
-      // theme.cdnCaching is on; only add a link for fonts configured here on top of that.
-      const theme = ctx?.cfg?.configuration?.theme as
-        { cdnCaching?: boolean; fontOrigin?: string } | undefined
-      const headLinksTypography = theme?.cdnCaching === true && theme?.fontOrigin === "googleFonts"
-      const overridesTypography = (["title", "header", "body", "code"] as const).some(
-        (k) => options[k] !== undefined,
-      )
-      if (options.fontOrigin === "googleFonts" && (!headLinksTypography || overridesTypography)) {
+      if (origin === "googleFonts") {
         const href = googleFontHref(resolveFontSpecs(options, typography))
         additionalHead = [
           h("link", { rel: "preconnect", href: "https://fonts.googleapis.com" }),
@@ -359,7 +445,7 @@ export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
           }),
           h("link", { rel: "stylesheet", href }),
         ]
-      } else if (options.fontOrigin === "selfHosted") {
+      } else if (origin === "selfHosted") {
         // Relative to the page so it works on localhost and under a base path (#2547).
         additionalHead = [
           (fileData: { slug?: string }) =>
@@ -372,7 +458,7 @@ export const Fonts: QuartzEmitterPlugin<FontsConfig> = (userOpts) => {
       return { css, js: [], additionalHead: additionalHead as never }
     },
     async emit(ctx) {
-      if (options.fontOrigin !== "selfHosted") return []
+      if (originFor(ctx) !== "selfHosted") return []
       const href = googleFontHref(resolveFontSpecs(options, readConfiguredTypography(ctx)))
       const res = await fetch(href)
       if (!res.ok)

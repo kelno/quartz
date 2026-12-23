@@ -5,7 +5,15 @@
 // see plugin-validation.d.ts).
 
 /** Top-level keys allowed on a plugin entry (mirrors quartz-plugins.schema.json). */
-export const PLUGIN_ENTRY_KEYS = ["source", "enabled", "options", "order", "layout"]
+export const PLUGIN_ENTRY_KEYS = [
+  "source",
+  "enabled",
+  "options",
+  "order",
+  "before",
+  "after",
+  "layout",
+]
 
 /** Keys allowed on an object-form `source`. */
 export const SOURCE_OBJECT_KEYS = ["repo", "subdir", "ref", "name"]
@@ -226,14 +234,19 @@ export function validatePluginOptions(options, manifest, prefix = "") {
       continue
     }
 
-    const expected =
-      isPlainObject(prop) && typeof prop.type === "string"
-        ? prop.type === "integer"
-          ? "number"
-          : prop.type
-        : key in defaults && defaults[key] !== null && defaults[key] !== undefined
-          ? describeType(defaults[key])
+    // a JSON Schema type is a name or a list of names (`type: ["object", "string"]`)
+    const declaredTypes = !isPlainObject(prop)
+      ? null
+      : typeof prop.type === "string"
+        ? [prop.type]
+        : Array.isArray(prop.type) && prop.type.every((t) => typeof t === "string")
+          ? prop.type
           : null
+    const expectedTypes = declaredTypes
+      ? declaredTypes.map((t) => (t === "integer" ? "number" : t))
+      : key in defaults && defaults[key] !== null && defaults[key] !== undefined
+        ? [describeType(defaults[key])]
+        : null
     const actual = describeType(value)
     // a value of the default's own type is fine even when the schema says otherwise (schemas
     // can lag behind: recent-notes' `linkToMore` is typed string, its default is false)
@@ -242,12 +255,14 @@ export function validatePluginOptions(options, manifest, prefix = "") {
       defaults[key] !== null &&
       defaults[key] !== undefined &&
       describeType(defaults[key]) === actual
-    if (expected && expected !== actual && !matchesDefault) {
+    if (expectedTypes && !expectedTypes.includes(actual) && !matchesDefault) {
       const shown = key in defaults ? ` (default: ${JSON.stringify(defaults[key])})` : ""
+      const article = (t) => (t === "array" || t === "object" ? "an" : "a")
+      const expected = expectedTypes.map((t) => `${article(t)} ${t}`).join(" or ")
       issues.push({
         severity: "warning",
         path,
-        message: `option "${path}" should be ${expected === "array" || expected === "object" ? "an" : "a"} ${expected}${shown}, got ${actual} ${JSON.stringify(value)}`,
+        message: `option "${path}" should be ${expected}${shown}, got ${actual} ${JSON.stringify(value)}`,
       })
       continue
     }
