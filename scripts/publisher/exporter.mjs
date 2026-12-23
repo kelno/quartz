@@ -27,7 +27,8 @@ export const ATTACHMENTS_FOLDER = "attachments"
 
 const FRONTMATTER_PATTERN = /^---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/
 const WIKILINK_PATTERN = /(!?)\[\[([^\]]+)\]\]/g
-const HTML_REFERENCE_PATTERN = /(?:src|href)=(?:["']([^"']+)["']|([^\s"'<>]+))/gi
+const HTML_TAG_PATTERN = /<[a-z][^<>]*>/gi
+const HTML_REFERENCE_PATTERN = /\s(?:src|href)\s*=\s*(?:["']([^"']+)["']|([^\s"'<>]+))/gi
 // The separator between a wikilink's target and its label; in a table cell Obsidian writes it
 // escaped, `\|`, since a bare `|` ends the cell.
 const WIKILINK_LABEL_SEPARATOR = /\\?\|/
@@ -239,6 +240,24 @@ function extractReferences(body, data) {
     if (node.type === "definition" && typeof node.url === "string") {
       references.push({ target: node.url, embed: false, syntax: "definition" })
     }
+    // Attributes of the HTML tags written in the note. Text that only looks like one, in a code
+    // sample or a web address, is not an `html` node.
+    if (node.type === "html") {
+      const offset = node.position.start.offset
+      for (const tag of node.value.matchAll(HTML_TAG_PATTERN)) {
+        for (const match of tag[0].matchAll(HTML_REFERENCE_PATTERN)) {
+          const value = match[1] ?? match[2]
+          const start = offset + tag.index + match.index + match[0].lastIndexOf(value)
+          references.push({
+            target: value,
+            embed: true,
+            syntax: "html",
+            start,
+            end: start + value.length,
+          })
+        }
+      }
+    }
   })
 
   for (const match of body.matchAll(WIKILINK_PATTERN)) {
@@ -248,18 +267,6 @@ function extractReferences(body, data) {
       syntax: "wikilink",
       start: match.index,
       end: match.index + match[0].length,
-    })
-  }
-
-  for (const match of body.matchAll(HTML_REFERENCE_PATTERN)) {
-    const value = match[1] ?? match[2]
-    const start = match.index + match[0].indexOf(value, match[0].indexOf("="))
-    references.push({
-      target: value,
-      embed: true,
-      syntax: "html",
-      start,
-      end: start + value.length,
     })
   }
 
@@ -287,7 +294,8 @@ function splitWikilink(original) {
   return {
     embed,
     target: separator ? inner.slice(0, separator.index) : inner,
-    label: separator ? inner.slice(separator.index + separator[0].length) : null,
+    // An empty label shows nothing, so it counts as none.
+    label: (separator && inner.slice(separator.index + separator[0].length).trim()) || null,
     separator: separator?.[0] ?? null,
   }
 }
@@ -587,6 +595,11 @@ export async function createPublicationPlan({
         continue
       }
       if (reference.syntax === "definition") {
+        // A definition that names no vault file, such as a paragraph that only looks like one,
+        // has nothing to give away.
+        if (!resolved.file) {
+          continue
+        }
         throw new Error(
           `${note.relativePath}: a reference-style Markdown link to "${resolved.target}" can't be pointed at its published path; write it as an inline link or a wikilink`,
         )

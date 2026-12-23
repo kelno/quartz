@@ -350,6 +350,22 @@ test("nothing can be published where links to unpublished notes lead", async () 
   )
 })
 
+test("text that only looks like an HTML attribute or a link definition is left alone", async () => {
+  const fixture = await createFixture()
+  const body =
+    "A sample: `img.src=url;` and https://site.example/?src=feed and " +
+    '[x](https://site.example/?href=abc).\n\n```html\n<img src="photo.jpg">\n```\n\n' +
+    "[Edit]: typo\n\n[[Gone|]] stays visible.\n"
+  await fixture.write("public.md", `---\npublish: true\npermalink: blog/public\n---\n${body}`)
+
+  await fixture.publish()
+  assert.ok(
+    (await fixture.read("blog/public.md")).endsWith(
+      body.replace("[[Gone|]]", "[Gone](/not-published)"),
+    ),
+  )
+})
+
 test("fails closed on a reference-style link or an HTML link to a vault file", async () => {
   const fixture = await createFixture()
   await fixture.write("Areas/Secret/Plan.md", "Private.\n")
@@ -367,7 +383,7 @@ test("fails closed on a reference-style link or an HTML link to a vault file", a
   // An HTML attribute, quoted or not, counts as an embed of the file it names.
   await fixture.write(
     "public.md",
-    "---\npublish: true\npermalink: blog/public\n---\n<a href=Areas/Secret/Plan.md>raw</a>\n",
+    "---\npublish: true\npermalink: blog/public\n---\n<a href=Plan.md>raw</a>\n",
   )
   await assert.rejects(fixture.publish(), /unpublished Markdown note "Areas\/Secret\/Plan\.md"/)
 })
