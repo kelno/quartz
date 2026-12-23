@@ -61,7 +61,8 @@ jobs:
           tags: quartz-publisher:test
 
       # A server may run the image as any user, with no network and no capabilities: publish one
-      # note that way, once, with a configuration layer, and check the page and the layer's title.
+      # note that way, once, with a configuration layer, and check the page, the layer's title and that
+      # the pages load nothing from another host.
       - name: Publish a note as an unknown user
         run: |
           vault="$RUNNER_TEMP/vault"
@@ -79,6 +80,14 @@ jobs:
             quartz-publisher:test
           test -f "$output/current/blog/check.html"
           grep -q "Layered title" "$output/current/blog/check.html"
+          # A visitor's browser contacts only the site (D-108): no page loads a stylesheet, a script
+          # or an image from another host.
+          if grep --recursive --include='*.html' --extended-regexp --only-matching \
+            '<(link|script|img|iframe)[^>]*(src|href)="https?://[^"]*"[^>]*>' "$output/current" |
+            grep --invert-match 'rel="canonical"'; then
+            echo "a published page loads from another host" >&2
+            exit 1
+          fi
 
       - name: Publish the image
         uses: docker/build-push-action@v7

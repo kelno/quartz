@@ -1,14 +1,21 @@
 # What this fork changes in Quartz's defaults (quartz.config.default.yaml), for every site the
 # publisher builds: it is merged right after them, before the deployment's layers, which can
-# override it (D-107).
-#
-# It holds the upstream features the fork's owner has not switched on (D-110). Each entry keeps a
-# feature as it was before upstream changed its default, and says how a deployment's layer
-# switches it on; removing the entry switches the feature on for every site.
+# override it (D-107). Each entry says how a deployment's layer switches it back on.
 
 plugins:
+  # An upstream feature the fork's owner has not switched on (D-110); removing the entry switches
+  # it on for every site.
   # Short links: a note with `shortlink: true` gets a short address (/s/<id>) and a button to
-  # copy it.
-  # A deployment's layer switches it on with this entry and `enabled: true`.
+  # copy it. A layer switches it on with this entry and `enabled: true`.
   - source: "@quartz-community/short-permalinks"
+    enabled: false
+
+  # Plugins whose pages make a visitor's browser load files from a CDN, off so that it contacts
+  # only the site (D-108). A layer switches one on with its entry and `enabled: true`, and the
+  # site's pages then load from cdn.jsdelivr.net.
+  # Maths: KaTeX's stylesheet and a script, on every page.
+  - source: "@quartz-community/latex"
+    enabled: false
+  # The graph of linked pages: d3 and PixiJS.
+  - source: "@quartz-community/graph"
     enabled: false
