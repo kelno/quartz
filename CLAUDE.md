@@ -26,9 +26,9 @@ Keep upstream's files as they are, so a resync stays a plain merge of upstream `
 - `scripts/publisher/` (the publisher and its tests, run with `npm run test:publisher`), `Dockerfile.publisher`, `.dockerignore`, `deploy/`, `docs/publisher-service.md` and `docs/decisions/`.
 - `package.json`: the `test:publisher` script.
 - `quartz/static/fonts/` (the default typography's font files, with their licences) and their `@font-face` rules in `quartz/styles/custom.scss`, Quartz's file for a site's own styles.
-- `.gitignore`: `.publisher-work`, the publisher's scratch folder, and `quartz.config.yaml`, which the publisher writes from the deployment's configuration layers, or the deployment mounts: a site's configuration belongs to its deployment, not to this repository. [P376]
+- `.gitignore`: `.publisher-work`, the publisher's scratch folder, and `quartz.config.yaml`, which the publisher writes before each build, pointing Quartz to its defaults, then the fork's defaults, then the deployment's configuration layers: a site's configuration belongs to its deployment, not to this repository (D-107). [P376, P755]
 
-When resyncing with upstream, check whether `quartz.config.default.yaml` removed or renamed a plugin: a deployment's layer that names it then fails its publication (D-107). [P376]
+When resyncing with upstream, switch each new upstream feature off with an entry in `scripts/publisher/fork-defaults.yaml` until the owner says yes to it (D-110), and check whether `quartz.config.default.yaml` removed or renamed a plugin: a deployment's layer that names it then fails its publication (D-107). [P376, P755]
 
 ## Decisions of the fork
 
