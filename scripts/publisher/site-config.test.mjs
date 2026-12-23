@@ -38,15 +38,15 @@ test("the written configuration extends Quartz's defaults, the fork's, then a co
     ],
   })
   assert.deepEqual(layers, [
-    { file: path.join(CHECKED_LAYERS_DIRECTORY, "1.yaml"), text: site },
-    { file: path.join(CHECKED_LAYERS_DIRECTORY, "2.yaml"), text: "# nothing yet\n" },
+    { file: path.join(CHECKED_LAYERS_DIRECTORY, "1-site.json.yaml"), text: site },
+    { file: path.join(CHECKED_LAYERS_DIRECTORY, "3-empty.yaml.yaml"), text: "# nothing yet\n" },
   ])
   assert.deepEqual(parseYaml(text), {
     extends: [
       "default",
       path.join(root, FORK_DEFAULTS_FILE),
-      path.join(root, CHECKED_LAYERS_DIRECTORY, "1.yaml"),
-      path.join(root, CHECKED_LAYERS_DIRECTORY, "2.yaml"),
+      path.join(root, CHECKED_LAYERS_DIRECTORY, "1-site.json.yaml"),
+      path.join(root, CHECKED_LAYERS_DIRECTORY, "3-empty.yaml.yaml"),
     ],
   })
   assert.match(text, /^# Written by the publisher/)
@@ -101,6 +101,13 @@ test("a layer can change a plugin of the defaults, and is refused one they don't
   await assert.rejects(
     assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
     /local\.yaml: each entry of plugins needs a source/,
+  )
+
+  await writeFile(layer, "plugins: some text\n")
+  await assert.rejects(
+    assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
+    (error) =>
+      /local\.yaml: plugins must be a list/.test(error.message) && !/some text/.test(error.message),
   )
 })
 

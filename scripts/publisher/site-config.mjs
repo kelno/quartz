@@ -52,7 +52,11 @@ async function readLayer(filePath, installedPlugins) {
     // Quartz would follow it to files the publisher hasn't checked.
     throw new Error(`${filePath}: a configuration layer can't have "extends"`)
   }
-  for (const entry of Array.isArray(data.plugins) ? data.plugins : []) {
+  const plugins = data.plugins ?? []
+  if (!Array.isArray(plugins)) {
+    throw new Error(`${filePath}: plugins must be a list`)
+  }
+  for (const entry of plugins) {
     if (!isPlainObject(entry) || entry.source === undefined) {
       throw new Error(`${filePath}: each entry of plugins needs a source`)
     }
@@ -81,11 +85,15 @@ export async function assembleSiteConfig({ projectRoot, layerPaths }) {
 
   const digest = createHash("sha256")
   const layers = []
-  for (const layerPath of layerPaths) {
+  for (const [index, layerPath] of layerPaths.entries()) {
     const layerText = await readLayer(layerPath, installedPlugins)
     if (layerText !== null) {
-      // Always .yaml, which reads JSON too: Quartz picks its parser from the extension.
-      const file = path.join(CHECKED_LAYERS_DIRECTORY, `${layers.length + 1}.yaml`)
+      // Named after the layer, since an error of Quartz's own names the copy. Always .yaml, which
+      // reads JSON too: Quartz picks its parser from the extension.
+      const file = path.join(
+        CHECKED_LAYERS_DIRECTORY,
+        `${index + 1}-${path.basename(layerPath)}.yaml`,
+      )
       layers.push({ file, text: layerText })
       digest.update(layerText).update("\0")
     }

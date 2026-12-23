@@ -3,11 +3,12 @@
 # override it (D-107).
 #
 # It holds the upstream features the fork's owner has not switched on (D-110). Each entry keeps a
-# feature as it was before upstream changed its default; removing the entry switches the feature
-# on.
+# feature as it was before upstream changed its default, and says how a deployment's layer
+# switches it on; removing the entry switches the feature on for every site.
 
 plugins:
   # Short links: a note with `shortlink: true` gets a short address (/s/<id>) and a button to
   # copy it.
+  # A deployment's layer switches it on with this entry and `enabled: true`.
   - source: "@quartz-community/short-permalinks"
     enabled: false

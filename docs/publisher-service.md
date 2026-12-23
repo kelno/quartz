@@ -176,10 +176,13 @@ plugins:
 - A plugin entry changes only the fields it names in that plugin's entry. A layer can't add a
   plugin the defaults don't list, since plugins are installed when the image is built; such a layer
   fails the build.
-- To switch on a feature the fork keeps off, set it in a layer to the value the comment in
-  `scripts/publisher/fork-defaults.yaml` gives.
+- To switch on a feature the fork keeps off, set in a layer what the comment on its entry in
+  `scripts/publisher/fork-defaults.yaml` says.
 - A layer file that doesn't exist counts as empty, and JSON works too, being YAML.
 - A layer can't have an `extends` of its own; such a layer fails the build.
+- Quartz reads a copy of each layer that the publisher checked, so an error of Quartz's own about a
+  layer, such as a key starting with `$`, names the copy: `.publisher-work/site-layers/2-local.yaml`
+  is the second layer of the list, `local.yaml`.
 - The layers are read at every scan: a change to one rebuilds the site, after the same stable scans
   as a note, without restarting the service. An invalid layer fails the build, reported by its line
   and column, and the site keeps its last release.
