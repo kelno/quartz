@@ -23,7 +23,8 @@ note, the default home page stays.
 In that copy, every link or embed that points to a published note or an attachment is rewritten
 to its site path (`[[Design notes]]` becomes `[[articles/design|Design notes]]`, keeping the text
 the reader sees). Links to notes that are not published are left as written: on the site they
-show as links that lead to the 404 page, an honest sign of a publishing mistake (D-104).
+show dimmed, as unresolved links, and lead to the 404 page, an honest sign of a publishing mistake
+(D-104).
 
 A note marked `publish: true` is refused, left unpublished with a warning in the log, when:
 
