@@ -109,9 +109,10 @@ Still a draft.
   assert.match(published, /!\[Diagram\]\(<\/attachments\/diagram with spaces\.png>\)/)
   assert.match(
     published,
-    /\[\[writing\/private\]\]/,
-    "a link to an unpublished note stays as written",
+    /\[\[not-published\|private\]\]/,
+    "a link to an unpublished note leads nowhere, and shows the note's name alone",
   )
+  assert.doesNotMatch(published, /writing\//)
   assert.doesNotMatch(published, /media\//)
   await assert.rejects(fixture.read("writing/private.md"))
   await assert.rejects(fixture.read("attachments/unreferenced-secret.pdf"))
@@ -275,4 +276,29 @@ test("changes the publication digest when a referenced attachment changes", asyn
   const secondPlan = await createPublicationPlan({ vaultRoot: fixture.vaultRoot })
 
   assert.notEqual(firstPlan.digest, secondPlan.digest)
+})
+
+test("a link to an unpublished note never shows where the note sits in the vault", async () => {
+  const fixture = await createFixture()
+  await fixture.write("Areas/Secret project/Plan.md", "# Budget\n\nPrivate.\n")
+  await fixture.write(
+    "public.md",
+    "---\npublish: true\npermalink: blog/public\n---\n" +
+      "[[Areas/Secret project/Plan]], [[Areas/Secret project/Plan#Budget|the plan]], " +
+      "[it](Areas/Secret%20project/Plan.md#Budget) and [[Plan]].\n",
+  )
+  await fixture.write("taken.md", "---\npublish: true\npermalink: not-published\n---\nNo.\n")
+
+  const plan = await fixture.publish()
+  const published = await fixture.read("blog/public.md")
+  assert.match(
+    published,
+    /\[\[not-published\|Plan\]\], \[\[not-published\|the plan\]\], \[it\]\(\/not-published\) and \[\[not-published\|Plan\]\]\./,
+  )
+  assert.doesNotMatch(published, /Secret|Areas|Budget/)
+  // The path those links lead to stays free, so they never land on a page.
+  await assert.rejects(fixture.read("not-published.md"))
+  assert.ok(
+    plan.warnings.some((warning) => /taken\.md: marked publish but not published/.test(warning)),
+  )
 })

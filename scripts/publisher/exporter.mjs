@@ -137,6 +137,9 @@ function splitPrefixes(value) {
 // The site's home page: a note with this permalink replaces Quartz's default home page, whatever
 // the permalink prefixes (D-103).
 export const HOME_PAGE_PERMALINK = "index"
+// Where every link to an unpublished note leads: a path no page is ever published at, so the link
+// leads nowhere without showing where the note sits in the vault (D-104).
+export const UNPUBLISHED_LINK_PATH = "not-published"
 
 export function checkPermalink(value, permalinkPrefixes = []) {
   if (value === undefined || value === null || value === "") {
@@ -159,6 +162,9 @@ export function checkPermalink(value, permalinkPrefixes = []) {
     return { reason: `permalink "${value}" is not a plain relative path` }
   }
 
+  if (foldPath(permalink) === UNPUBLISHED_LINK_PATH) {
+    return { reason: `permalink "${value}" is where links to unpublished notes lead` }
+  }
   if (foldPath(permalink) === HOME_PAGE_PERMALINK) {
     return { permalink: HOME_PAGE_PERMALINK }
   }
@@ -246,18 +252,23 @@ function fragmentOf(rawTarget) {
   return index >= 0 ? rawTarget.slice(index) : ""
 }
 
-function rewriteWikilink(original, sitePath, isNote) {
+function rewriteWikilink(original, sitePath, isNote, unpublishedName) {
   const embed = original.startsWith("!") ? "!" : ""
   const inner = original.slice(embed.length + 2, -2)
   const pipe = inner.indexOf("|")
   const target = pipe >= 0 ? inner.slice(0, pipe) : inner
   const label = pipe >= 0 ? inner.slice(pipe + 1) : null
+  if (unpublishedName !== undefined) {
+    // Without a label, Obsidian shows the target as written, folders and heading included: the
+    // published copy shows the note's name alone.
+    return `[[${sitePath}|${label ?? unpublishedName}]]`
+  }
   // A note link keeps the text the reader saw in the vault; an attachment keeps its size option.
   const shown = label ?? (isNote && !embed ? target : null)
   return `${embed}[[${sitePath}${fragmentOf(target)}${shown === null ? "" : `|${shown}`}]]`
 }
 
-function rewriteMarkdownLink(original, sitePath, note) {
+function rewriteMarkdownLink(original, sitePath, note, keepFragment) {
   if (!original.endsWith(")")) {
     throw new Error(
       `${note}: reference-style Markdown link "${original}" can't be pointed at its published path; write it as an inline link or a wikilink`,
@@ -271,29 +282,35 @@ function rewriteMarkdownLink(original, sitePath, note) {
     ? rest.slice(0, rest.indexOf(">") + 1)
     : rest.split(/\s/, 1)[0]
   const bare = destination.startsWith("<") ? destination.slice(1, -1) : destination
-  const replacement = `/${sitePath}${fragmentOf(bare)}`
+  const replacement = `/${sitePath}${keepFragment ? fragmentOf(bare) : ""}`
   const formatted = /[\s()<>]/.test(replacement) ? `<${replacement}>` : replacement
   return `${original.slice(0, open + 2)}${leading}${formatted}${rest.slice(destination.length)})`
 }
 
 /**
  * Builds the text of a note's published copy: the same note, with every reference to a
- * published page or attachment pointed at its site path. References to unpublished notes are
- * left as written: the reader then sees a link that leads nowhere, an honest sign of a
- * publishing mistake rather than a gap covered up (D-104).
+ * published page or attachment pointed at its site path. A link to an unpublished note is
+ * pointed at one fixed path where nothing is published, without the note's heading: the reader
+ * sees a link that leads nowhere, an honest sign of a publishing mistake rather than a gap
+ * covered up, and nothing of where the note sits in the vault (D-104).
  */
 function rewriteNote(note, rewrites) {
   let body = note.body
   const bodyRewrites = rewrites
     .filter(({ reference }) => reference.syntax !== "frontmatter")
     .sort((left, right) => right.reference.start - left.reference.start)
-  for (const { reference, sitePath, isNote } of bodyRewrites) {
+  for (const { reference, sitePath, isNote, unpublishedName } of bodyRewrites) {
     const original = body.slice(reference.start, reference.end)
     let replacement
     if (reference.syntax === "wikilink") {
-      replacement = rewriteWikilink(original, sitePath, isNote)
+      replacement = rewriteWikilink(original, sitePath, isNote, unpublishedName)
     } else if (reference.syntax === "markdown") {
-      replacement = rewriteMarkdownLink(original, sitePath, note.relativePath)
+      replacement = rewriteMarkdownLink(
+        original,
+        sitePath,
+        note.relativePath,
+        unpublishedName === undefined,
+      )
     } else {
       replacement = encodeURI(`/${sitePath}`)
     }
@@ -525,6 +542,12 @@ export async function createPublicationPlan({
           warnings.push(
             `${note.relativePath}: links to unpublished note "${resolved.file.relativePath}"`,
           )
+          rewrites.push({
+            reference,
+            sitePath: UNPUBLISHED_LINK_PATH,
+            isNote: true,
+            unpublishedName: path.basename(resolved.file.relativePath, ".md"),
+          })
           continue
         }
         rewrites.push({ reference, sitePath: linked.sitePath, isNote: true })

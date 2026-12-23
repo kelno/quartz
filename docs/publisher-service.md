@@ -22,13 +22,15 @@ note, the default home page stays.
 
 In that copy, every link or embed that points to a published note or an attachment is rewritten
 to its site path (`[[Design notes]]` becomes `[[articles/design|Design notes]]`, keeping the text
-the reader sees). Links to notes that are not published are left as written: on the site they
-show dimmed, as unresolved links, and lead to the 404 page, an honest sign of a publishing mistake
-(D-104).
+the reader sees). A link to a note that is not published is pointed at
+`not-published`, a path where nothing is ever published, without the note's folders or heading: on
+the site it shows dimmed, as an unresolved link, and leads to the 404 page, an honest sign of a
+publishing mistake (D-104). Without a label of its own, it shows the note's name.
 
 A note marked `publish: true` is refused, left unpublished with a warning in the log, when:
 
 - it has no `permalink`, or the permalink is not a plain relative path (no `..`, no empty part);
+- its permalink is `not-published`, where links to unpublished notes lead;
 - `PUBLISH_PERMALINK_PREFIXES` is set (for example `blog,articles`) and the permalink does not
   start with one of those folders followed by a page name. Each prefix is a part of the site,
   with its own listing page.
@@ -56,7 +58,7 @@ It deliberately fails the build when:
   or two attachments with the same file name in different folders); or
 - a selected source file changes while the publication snapshot is being copied.
 
-Regular links to unpublished notes are left unresolved without copying those notes. Symbolic
+Regular links to unpublished notes lead nowhere, and those notes are never copied. Symbolic
 links in the vault are ignored. External URLs do not cause remote content to be downloaded.
 
 ## Release layout
