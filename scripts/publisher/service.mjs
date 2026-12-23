@@ -35,7 +35,7 @@ function log(message) {
 /**
  * Returns the warnings of this scan that the previous scan didn't have. A problem that stays is
  * logged once rather than at every scan; it is logged again if it goes away and comes back, or
- * when the service restarts.
+ * when the service restarts (D-106).
  */
 export function newWarnings(previousWarnings, warnings) {
   return warnings.filter((warning) => !previousWarnings.has(warning))
@@ -216,8 +216,8 @@ async function currentReleaseId(outputRoot) {
 }
 
 /**
- * Deletes old releases, keeping the `keepReleases` most recently activated ones. The release
- * `current` points to is always kept and counts among them, whatever its age, so a manual
+ * Deletes old releases, keeping the `keepReleases` most recently activated ones (D-105). The
+ * release `current` points to is always kept and counts among them, whatever its age, so a manual
  * rollback is never undone. Also removes the unfinished builds an interrupted run left behind.
  * Only entries named like releases are touched. Returns the names of the deleted entries.
  */
@@ -434,7 +434,7 @@ export async function runService(environment = process.env) {
       }
       previousWarnings = new Set(plan.warnings)
 
-      // Re-read at every scan, so a change to a layer rebuilds the site without a restart.
+      // Re-read at every scan, so a change to a layer rebuilds the site without a restart (D-107).
       const siteConfig =
         config.configLayers.length > 0
           ? await assembleSiteConfig({

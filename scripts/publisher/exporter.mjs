@@ -22,7 +22,7 @@ import { parseDocument, parse as parseYaml } from "yaml"
 export const DEFAULT_IGNORED_DIRECTORIES = [".git", ".obsidian", ".trash"]
 
 // Every attachment a published note uses is published under this one folder, by file name, so
-// the site never shows the folders the attachments live in inside the vault.
+// the site never shows the folders the attachments live in inside the vault (D-103).
 export const ATTACHMENTS_FOLDER = "attachments"
 
 const FRONTMATTER_PATTERN = /^---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/
@@ -108,7 +108,7 @@ function parseFrontmatter(relativePath, source) {
     return { data, frontmatterYaml: match[1], body, warning: null }
   } catch (error) {
     // Only the position: the parser's own message quotes the note's text, which must not end up
-    // in the server's logs. The frontmatter starts on the file's second line.
+    // in the server's logs (D-106). The frontmatter starts on the file's second line.
     const position = error.linePos?.[0]
     const where = position ? ` at line ${position.line + 1}, column ${position.col}` : ""
     return {
@@ -132,10 +132,10 @@ function splitPrefixes(value) {
  * note sits in the vault, so publishing reveals nothing of the vault's layout. A note without a
  * usable permalink is refused (left unpublished, with a warning) rather than published at a
  * guessed path. With `permalinkPrefixes`, the permalink's first folder must be one of them: that
- * folder is the part of the site the note belongs to.
+ * folder is the part of the site the note belongs to (D-103).
  */
 // The site's home page: a note with this permalink replaces Quartz's default home page, whatever
-// the permalink prefixes.
+// the permalink prefixes (D-103).
 export const HOME_PAGE_PERMALINK = "index"
 
 export function checkPermalink(value, permalinkPrefixes = []) {
@@ -280,7 +280,7 @@ function rewriteMarkdownLink(original, sitePath, note) {
  * Builds the text of a note's published copy: the same note, with every reference to a
  * published page or attachment pointed at its site path. References to unpublished notes are
  * left as written: the reader then sees a link that leads nowhere, an honest sign of a
- * publishing mistake rather than a gap covered up.
+ * publishing mistake rather than a gap covered up (D-104).
  */
 function rewriteNote(note, rewrites) {
   let body = note.body
@@ -559,7 +559,7 @@ export async function createPublicationPlan({
     left.publishedPath.localeCompare(right.publishedPath, "en"),
   )
 
-  // Two vault files landing on the same site path would silently hide one of them.
+  // Two vault files landing on the same site path would silently hide one of them (D-103).
   const byPublishedPath = new Map()
   for (const file of files) {
     const key = foldPath(file.publishedPath)

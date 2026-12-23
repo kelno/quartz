@@ -41,7 +41,8 @@ function mergePlugins(basePlugins, layerPlugins, layerName) {
         isPlainObject(existing) && pluginKey(existing.source) === pluginKey(entry.source),
     )
     if (index === -1) {
-      // Plugins are installed when the image is built, from the default configuration's list.
+      // Plugins are installed when the image is built, from the default configuration's list
+      // (D-107).
       throw new Error(
         `${layerName}: plugin ${pluginKey(entry.source)} is not in ${DEFAULT_CONFIG_FILE}, so the image doesn't have it`,
       )
@@ -87,7 +88,7 @@ async function readLayer(filePath) {
   try {
     return parseYaml(text)
   } catch (error) {
-    // Only the position: the parser's message would copy lines of the file into the logs.
+    // Only the position: the parser's message would copy lines of the file into the logs (D-106).
     const position = error.linePos?.[0]
     const where = position ? ` at line ${position.line}, column ${position.col}` : ""
     throw new Error(`${filePath}: invalid YAML${where}`)

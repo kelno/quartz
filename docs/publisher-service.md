@@ -7,10 +7,12 @@ notifications. It exports only notes whose YAML frontmatter contains the Boolean
 Quartz never receives the complete vault. Nginx receives only a successfully generated static
 release.
 
+Why it works this way is in the fork's decision records, `docs/decisions/` (D-101 onward).
+
 ## Where a note is published
 
 A note is published at its `permalink`, never at its path in the vault, so the site reveals
-nothing of how the vault is organised. The note stays where it is; only the copy given to Quartz
+nothing of how the vault is organised (D-103). The note stays where it is; only the copy given to Quartz
 is placed at `<permalink>.md`. Every attachment a published note uses is placed in one
 `attachments/` folder, by file name.
 
@@ -21,7 +23,7 @@ note, the default home page stays.
 In that copy, every link or embed that points to a published note or an attachment is rewritten
 to its site path (`[[Design notes]]` becomes `[[articles/design|Design notes]]`, keeping the text
 the reader sees). Links to notes that are not published are left as written: on the site they
-show as links that lead to the 404 page, an honest sign of a publishing mistake.
+show as links that lead to the 404 page, an honest sign of a publishing mistake (D-104).
 
 A note marked `publish: true` is refused, left unpublished with a warning in the log, when:
 
@@ -33,7 +35,7 @@ A note marked `publish: true` is refused, left unpublished with a warning in the
 A warning is logged once, when it first appears, not at every scan; it is logged again if it goes
 away and comes back, and when the service restarts. A failed publication is likewise logged once
 until it fails differently. Warnings name the note and never quote its text: invalid frontmatter
-is reported by its line and column only.
+is reported by its line and column only (D-106).
 
 ## Publication boundary
 
@@ -75,7 +77,7 @@ release contains `index.html`. A failed export or build leaves the previous link
 
 After each switch, and when the service starts, the publisher deletes old releases: it keeps the
 last `KEEP_RELEASES` releases to go live (3 by default), for a rollback, and deletes the others,
-so a note that is no longer published doesn't stay on disk for long. The release `current` points
+so a note that is no longer published doesn't stay on disk for long (D-105). The release `current` points
 to is always kept and counts among them, even after a rollback made by hand. Unfinished builds left
 by an interrupted run are deleted too. Nothing else in `releases/` is touched.
 
@@ -124,7 +126,7 @@ sudo journalctl --unit quartz-publisher.service --follow
 
 With the defaults, a changed publication set must be identical in two scans one minute apart.
 This avoids dependence on unreliable mount watchers and reduces the chance of building during a
-sync operation. If a source changes while being copied, verification aborts the release anyway.
+sync operation (D-105). If a source changes while being copied, verification aborts the release anyway.
 
 ## Configure Nginx
 
@@ -147,7 +149,7 @@ server {
 
 ## Configure the site
 
-The site's Quartz configuration is not part of this repository. Quartz reads one file,
+The site's Quartz configuration is not part of this repository (D-107). Quartz reads one file,
 `quartz.config.yaml`; the publisher writes it before each build from layers: Quartz's defaults
 (`quartz.config.default.yaml`, in the image), then each file listed in `QUARTZ_CONFIG_LAYERS`, in
 order, each one overriding the previous. A deployment can, for example, write a few settings of its
@@ -180,7 +182,7 @@ plugins:
 Set at least `baseUrl` to the public hostname, so RSS, sitemap and social metadata use the correct
 canonical URL.
 
-To serve the fonts from the site itself, so visitors' browsers never contact Google Fonts, set both
+To serve the fonts from the site itself, so visitors' browsers never contact Google Fonts (D-108), set both
 `configuration.theme.fontOrigin: local` and `configuration.fonts.fontOrigin: local`. The fonts of
 the default typography are in `quartz/static/fonts` (with their licences), declared in
 `quartz/styles/custom.scss`; another font needs its files there and its own `@font-face` rules.
