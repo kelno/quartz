@@ -9,13 +9,15 @@ export const SITE_CONFIG_FILE = "quartz.config.yaml"
 const DEFAULT_CONFIG_FILE = "quartz.config.default.yaml"
 // What this fork changes in Quartz's defaults, for every site it builds (D-110).
 export const FORK_DEFAULTS_FILE = path.join("scripts", "publisher", "fork-defaults.yaml")
+// Where the publisher puts the copies of the layers that Quartz reads, in its scratch folder.
+export const CHECKED_LAYERS_DIRECTORY = path.join(".publisher-work", "site-layers")
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
 /**
- * Reads a layer file to check it before Quartz does, for the two cases Quartz handles in a way
+ * Reads a layer file and checks it before Quartz gets it, for the cases Quartz handles in a way
  * the publisher can't accept: its error for a file it can't parse quotes the lines it failed on,
  * which must not reach the logs (D-106), and a plugin the image doesn't have is looked for on the
  * network, then left out of a site that is published all the same (D-107). Returns the file's
@@ -40,11 +42,21 @@ async function readLayer(filePath, installedPlugins) {
     const where = position ? ` at line ${position.line}, column ${position.col}` : ""
     throw new Error(`${filePath}: invalid YAML${where}`)
   }
-  if (data !== null && data !== undefined && !isPlainObject(data)) {
+  if (data === null || data === undefined) {
+    return text
+  }
+  if (!isPlainObject(data)) {
     throw new Error(`${filePath}: a configuration layer must be a map`)
   }
-  for (const entry of Array.isArray(data?.plugins) ? data.plugins : []) {
-    const source = JSON.stringify(entry?.source)
+  if ("extends" in data) {
+    // Quartz would follow it to files the publisher hasn't checked.
+    throw new Error(`${filePath}: a configuration layer can't have "extends"`)
+  }
+  for (const entry of Array.isArray(data.plugins) ? data.plugins : []) {
+    if (!isPlainObject(entry) || entry.source === undefined) {
+      throw new Error(`${filePath}: each entry of plugins needs a source`)
+    }
+    const source = JSON.stringify(entry.source)
     if (!installedPlugins.has(source)) {
       throw new Error(
         `${filePath}: plugin ${source} is not in ${DEFAULT_CONFIG_FILE}, so the image doesn't have it`,
@@ -55,11 +67,12 @@ async function readLayer(filePath, installedPlugins) {
 }
 
 /**
- * Builds the site's quartz.config.yaml: a file that only lists, under Quartz's `extends`, the
+ * Prepares the site's quartz.config.yaml: a file that only lists, under Quartz's `extends`, the
  * configurations Quartz merges in order, each overriding the one before: Quartz's defaults, the
- * fork's own, then each layer file (D-107). A layer file that doesn't exist is left out. Returns
- * the text to write and a digest that changes whenever the text or a layer's content does, since
- * the text alone names the layers without holding what they say.
+ * fork's own, then each layer (D-107). A layer file that doesn't exist is left out. Quartz is
+ * given a copy of each layer, holding the text that was checked, so a layer saved again while a
+ * build runs can't put an unchecked file in front of Quartz. Returns the configuration's text,
+ * the copies to write (their paths are relative to the project) and a digest of both.
  */
 export async function assembleSiteConfig({ projectRoot, layerPaths }) {
   // Plugins are installed when the image is built, from the default configuration's list.
@@ -67,19 +80,28 @@ export async function assembleSiteConfig({ projectRoot, layerPaths }) {
   const installedPlugins = new Set(defaults.plugins.map((entry) => JSON.stringify(entry.source)))
 
   const digest = createHash("sha256")
-  const present = []
+  const layers = []
   for (const layerPath of layerPaths) {
-    const text = await readLayer(layerPath, installedPlugins)
-    if (text !== null) {
-      present.push(layerPath)
-      digest.update(layerPath).update("\0").update(text).update("\0")
+    const layerText = await readLayer(layerPath, installedPlugins)
+    if (layerText !== null) {
+      // Always .yaml, which reads JSON too: Quartz picks its parser from the extension.
+      const file = path.join(CHECKED_LAYERS_DIRECTORY, `${layers.length + 1}.yaml`)
+      layers.push({ file, text: layerText })
+      digest.update(layerText).update("\0")
     }
   }
   const text =
-    `# Written by the publisher before each build. Change the files it lists, not this one.\n` +
+    `# Written by the publisher before each build, from ${[FORK_DEFAULTS_FILE, ...layerPaths].join(", ")}.\n` +
+    `# Change those files, not this one.\n` +
     stringifyYaml(
-      { extends: ["default", path.join(projectRoot, FORK_DEFAULTS_FILE), ...present] },
+      {
+        extends: [
+          "default",
+          path.join(projectRoot, FORK_DEFAULTS_FILE),
+          ...layers.map((layer) => path.join(projectRoot, layer.file)),
+        ],
+      },
       { lineWidth: 0 },
     )
-  return { text, digest: digest.update(text).digest("hex") }
+  return { text, layers, digest: digest.update(text).digest("hex") }
 }

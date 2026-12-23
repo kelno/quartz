@@ -179,6 +179,7 @@ plugins:
 - To switch on a feature the fork keeps off, set it in a layer to the value the comment in
   `scripts/publisher/fork-defaults.yaml` gives.
 - A layer file that doesn't exist counts as empty, and JSON works too, being YAML.
+- A layer can't have an `extends` of its own; such a layer fails the build.
 - The layers are read at every scan: a change to one rebuilds the site, after the same stable scans
   as a note, without restarting the service. An invalid layer fails the build, reported by its line
   and column, and the site keeps its last release.

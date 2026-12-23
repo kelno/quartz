@@ -6,16 +6,6 @@
 # feature as it was before upstream changed its default; removing the entry switches the feature
 # on.
 
-configuration:
-  theme:
-    colors:
-      # Upstream changed these for WCAG AA contrast, to #727272, #587971 and #7f7f7f.
-      lightMode:
-        gray: "#b8b8b8"
-        tertiary: "#84a59d"
-      darkMode:
-        gray: "#646464"
-
 plugins:
   # Short links: a note with `shortlink: true` gets a short address (/s/<id>) and a button to
   # copy it.

@@ -23,7 +23,12 @@ import {
   materializePublication,
   readPermalinkPrefixes,
 } from "./exporter.mjs"
-import { assembleSiteConfig, FORK_DEFAULTS_FILE, SITE_CONFIG_FILE } from "./site-config.mjs"
+import {
+  assembleSiteConfig,
+  CHECKED_LAYERS_DIRECTORY,
+  FORK_DEFAULTS_FILE,
+  SITE_CONFIG_FILE,
+} from "./site-config.mjs"
 
 const RELEASE_ID_PATTERN = /^[a-f\d]{64}$/
 const TEMPORARY_RELEASE_PATTERN = /^\.([a-f\d]{64})\.(\d+)\.tmp$/
@@ -148,6 +153,12 @@ function withSiteConfig(buildDigest, siteConfig) {
 }
 
 async function writeSiteConfig(projectRoot, siteConfig) {
+  const layersDirectory = path.join(projectRoot, CHECKED_LAYERS_DIRECTORY)
+  await rm(layersDirectory, { recursive: true, force: true })
+  await mkdir(layersDirectory, { recursive: true })
+  for (const layer of siteConfig.layers) {
+    await writeFile(path.join(projectRoot, layer.file), layer.text)
+  }
   const target = path.join(projectRoot, SITE_CONFIG_FILE)
   const temporary = path.join(projectRoot, `.${SITE_CONFIG_FILE}.${process.pid}.tmp`)
   await writeFile(temporary, siteConfig.text)

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 
 import { parse as parseYaml } from "yaml"
 
-import { assembleSiteConfig, FORK_DEFAULTS_FILE } from "./site-config.mjs"
+import { assembleSiteConfig, CHECKED_LAYERS_DIRECTORY, FORK_DEFAULTS_FILE } from "./site-config.mjs"
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 
@@ -22,26 +22,31 @@ async function temporaryProject(t) {
   return root
 }
 
-test("the written configuration extends Quartz's defaults, the fork's, then the layers that exist", async (t) => {
+test("the written configuration extends Quartz's defaults, the fork's, then a copy of each layer that exists", async (t) => {
   const root = await temporaryProject(t)
   // JSON is YAML: a deployment may generate its layer as JSON.
-  await writeFile(path.join(root, "site.yaml"), JSON.stringify({ configuration: {} }))
+  const site = JSON.stringify({ configuration: {} })
+  await writeFile(path.join(root, "site.json"), site)
   await writeFile(path.join(root, "empty.yaml"), "# nothing yet\n")
 
-  const { text } = await assembleSiteConfig({
+  const { text, layers } = await assembleSiteConfig({
     projectRoot: root,
     layerPaths: [
-      path.join(root, "site.yaml"),
+      path.join(root, "site.json"),
       path.join(root, "absent.yaml"),
       path.join(root, "empty.yaml"),
     ],
   })
+  assert.deepEqual(layers, [
+    { file: path.join(CHECKED_LAYERS_DIRECTORY, "1.yaml"), text: site },
+    { file: path.join(CHECKED_LAYERS_DIRECTORY, "2.yaml"), text: "# nothing yet\n" },
+  ])
   assert.deepEqual(parseYaml(text), {
     extends: [
       "default",
       path.join(root, FORK_DEFAULTS_FILE),
-      path.join(root, "site.yaml"),
-      path.join(root, "empty.yaml"),
+      path.join(root, CHECKED_LAYERS_DIRECTORY, "1.yaml"),
+      path.join(root, CHECKED_LAYERS_DIRECTORY, "2.yaml"),
     ],
   })
   assert.match(text, /^# Written by the publisher/)
@@ -90,6 +95,23 @@ test("a layer can change a plugin of the defaults, and is refused one they don't
   await assert.rejects(
     assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
     /local\.yaml: plugin "three" is not in quartz\.config\.default\.yaml/,
+  )
+
+  await writeFile(layer, "plugins:\n  - enabled: true\n")
+  await assert.rejects(
+    assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
+    /local\.yaml: each entry of plugins needs a source/,
+  )
+})
+
+test("a layer with its own extends is refused, since Quartz would read files nothing checked", async (t) => {
+  const root = await temporaryProject(t)
+  const layer = path.join(root, "local.yaml")
+  await writeFile(layer, "extends: ./extra.yaml\n")
+
+  await assert.rejects(
+    assembleSiteConfig({ projectRoot: root, layerPaths: [layer] }),
+    /local\.yaml: a configuration layer can't have "extends"/,
   )
 })
 
