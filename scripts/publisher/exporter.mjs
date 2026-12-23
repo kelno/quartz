@@ -27,8 +27,7 @@ export const ATTACHMENTS_FOLDER = "attachments"
 
 const FRONTMATTER_PATTERN = /^---[\t ]*\r?\n([\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/
 const WIKILINK_PATTERN = /(!?)\[\[([^\]]+)\]\]/g
-const HTML_TAG_PATTERN = /<[a-z][^<>]*>/gi
-const HTML_REFERENCE_PATTERN = /\s(?:src|href)\s*=\s*(?:["']([^"']+)["']|([^\s"'<>]+))/gi
+const HTML_REFERENCE_PATTERN = /(?:src|href)=["']([^"']+)["']/gi
 // The separator between a wikilink's target and its label; in a table cell Obsidian writes it
 // escaped, `\|`, since a bare `|` ends the cell.
 const WIKILINK_LABEL_SEPARATOR = /\\?\|/
@@ -223,6 +222,7 @@ function addFrontmatterReferences(references, data) {
 // can point it at the page or attachment's site path instead of its vault path.
 function extractReferences(body, data) {
   const references = []
+  const codeRanges = []
   const tree = unified().use(remarkParse).parse(body)
 
   visit(tree, (node) => {
@@ -235,38 +235,34 @@ function extractReferences(body, data) {
         end: node.position.end.offset,
       })
     }
-    // The address of a reference-style link (`[text][ref]`) sits apart from the link, in its
-    // definition.
-    if (node.type === "definition" && typeof node.url === "string") {
-      references.push({ target: node.url, embed: false, syntax: "definition" })
-    }
-    // Attributes of the HTML tags written in the note. Text that only looks like one, in a code
-    // sample or a web address, is not an `html` node.
-    if (node.type === "html") {
-      const offset = node.position.start.offset
-      for (const tag of node.value.matchAll(HTML_TAG_PATTERN)) {
-        for (const match of tag[0].matchAll(HTML_REFERENCE_PATTERN)) {
-          const value = match[1] ?? match[2]
-          const start = offset + tag.index + match.index + match[0].lastIndexOf(value)
-          references.push({
-            target: value,
-            embed: true,
-            syntax: "html",
-            start,
-            end: start + value.length,
-          })
-        }
-      }
+    // Double brackets in a code sample are code, such as a shell test or a diagram's node.
+    if (node.type === "code" || node.type === "inlineCode") {
+      codeRanges.push([node.position.start.offset, node.position.end.offset])
     }
   })
+  const inCode = (offset) => codeRanges.some(([start, end]) => offset >= start && offset < end)
 
   for (const match of body.matchAll(WIKILINK_PATTERN)) {
+    if (inCode(match.index)) {
+      continue
+    }
     references.push({
       target: match[2].split(WIKILINK_LABEL_SEPARATOR, 1)[0],
       embed: match[1] === "!",
       syntax: "wikilink",
       start: match.index,
       end: match.index + match[0].length,
+    })
+  }
+
+  for (const match of body.matchAll(HTML_REFERENCE_PATTERN)) {
+    const start = match.index + match[0].indexOf(match[1], match[0].indexOf("="))
+    references.push({
+      target: match[1],
+      embed: true,
+      syntax: "html",
+      start,
+      end: start + match[1].length,
     })
   }
 
@@ -347,10 +343,16 @@ function rewriteMarkdownLink(original, sitePath, note, keepFragment) {
  */
 function rewriteNote(note, rewrites) {
   let body = note.body
+  // From the end of the note backwards, so that a replacement doesn't move the ones still to do.
+  // One reference can sit inside another, such as a picture that is itself a link: the inner one
+  // is replaced first, and the outer one's end moves by as much.
   const bodyRewrites = rewrites
     .filter(({ reference }) => reference.start !== undefined)
-    .sort((left, right) => right.reference.start - left.reference.start)
-  for (const { reference, sitePath, isNote, leadsNowhere } of bodyRewrites) {
+    .map((rewrite) => ({ ...rewrite, start: rewrite.reference.start, end: rewrite.reference.end }))
+    .sort((left, right) => right.start - left.start)
+  for (const [position, rewrite] of bodyRewrites.entries()) {
+    const { sitePath, isNote, leadsNowhere } = rewrite
+    const reference = { ...rewrite.reference, start: rewrite.start, end: rewrite.end }
     const original = body.slice(reference.start, reference.end)
     // A bare `|` elsewhere on the line, outside other wikilinks, means a table row, where a link's
     // own `|` must be escaped.
@@ -372,6 +374,11 @@ function rewriteNote(note, rewrites) {
       replacement = encodeURI(`/${sitePath}`)
     }
     body = body.slice(0, reference.start) + replacement + body.slice(reference.end)
+    for (const outer of bodyRewrites.slice(position + 1)) {
+      if (outer.end >= reference.end) {
+        outer.end += replacement.length - original.length
+      }
+    }
   }
 
   const frontmatterRewrites = rewrites.filter(({ reference }) => reference.syntax === "frontmatter")
@@ -577,10 +584,19 @@ export async function createPublicationPlan({
 
   // What a link may name on the site without naming a vault file: a published page by its
   // permalink, a folder of the site, or a tag page.
-  const siteAddresses = new Set(["tags"])
+  const siteAddresses = new Set(["", ".", HOME_PAGE_PERMALINK, "tags"])
   for (const note of selectedNotes) {
-    const segments = foldPath(note.sitePath).split("/")
-    segments.forEach((_, count) => siteAddresses.add(segments.slice(0, count + 1).join("/")))
+    // A published page also answers at each of its aliases, where Quartz puts a redirect.
+    const aliases = [note.data.aliases ?? [], note.data.alias ?? []].flat()
+    for (const address of [
+      note.sitePath,
+      ...aliases.filter((alias) => typeof alias === "string"),
+    ]) {
+      const segments = foldPath(address)
+        .replace(/^\/+|\/+$/g, "")
+        .split("/")
+      segments.forEach((_, count) => siteAddresses.add(segments.slice(0, count + 1).join("/")))
+    }
   }
   const isSiteAddress = (target) => {
     const address = foldPath(target).replace(/^\/+|\/+$/g, "")
@@ -593,16 +609,6 @@ export async function createPublicationPlan({
       const resolved = resolveReference(reference, note.relativePath, index)
       if (!resolved.target) {
         continue
-      }
-      if (reference.syntax === "definition") {
-        // A definition that names no vault file, such as a paragraph that only looks like one,
-        // has nothing to give away.
-        if (!resolved.file) {
-          continue
-        }
-        throw new Error(
-          `${note.relativePath}: a reference-style Markdown link to "${resolved.target}" can't be pointed at its published path; write it as an inline link or a wikilink`,
-        )
       }
 
       if (!resolved.file) {

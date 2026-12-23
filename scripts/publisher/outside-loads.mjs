@@ -30,18 +30,20 @@ const ADDRESS = /https?:\/\/[^\s"'`<>\\)]+/g
 const CSS_PROTOCOL_RELATIVE = /url\(\s*["']?(\/\/[^\s"')]+)/g
 
 function isOutside(address) {
-  return /^(?:https?:)?\/\//i.test(address) && !NEVER_LOADED.some((ok) => address.startsWith(ok))
+  return /^(?:https?:)?\/\//i.test(address)
 }
 
+// NEVER_LOADED holds for an address a script or a stylesheet carries, never for a tag's own.
 function addressesInCode(text) {
   return [
     ...[...text.matchAll(ADDRESS)].map((match) => match[0]),
     ...[...text.matchAll(CSS_PROTOCOL_RELATIVE)].map((match) => match[1]),
-  ].filter(isOutside)
+  ].filter((address) => isOutside(address) && !NEVER_LOADED.some((ok) => address.startsWith(ok)))
 }
 
 function addressesInPage(html) {
   const found = []
+  const inline = []
   for (const [tag] of html.matchAll(LOADING_TAG)) {
     if (/^<link\b/i.test(tag) && NAMING_LINK.test(tag)) {
       continue
@@ -53,9 +55,9 @@ function addressesInPage(html) {
     }
   }
   for (const match of html.matchAll(INLINE_CODE)) {
-    found.push(...addressesInCode(match[2]))
+    inline.push(...addressesInCode(match[2]))
   }
-  return found.filter(isOutside)
+  return [...found.filter(isOutside), ...inline]
 }
 
 async function* filesUnder(root, relative = "") {

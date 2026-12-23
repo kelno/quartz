@@ -38,6 +38,7 @@ test("every way a page can load from another host is found", async (t) => {
     "page.html":
       '<link rel="preconnect" href="https://fonts.example"/>' +
       "<script src=//cdn.example/a.js></script>" +
+      '<script src="https://cdn.jsdelivr.net/npm/pele@1/x.js"></script>' +
       '<img srcset="./a.png 1x, https://img.example/b.png 2x"/>' +
       '<video poster="https://media.example/p.jpg"></video>' +
       "<style>p { background: url(https://style.example/i.png) }</style>" +
@@ -55,6 +56,7 @@ test("every way a page can load from another host is found", async (t) => {
       "index.css //proto.example/i.png",
       "page.html https://fonts.example",
       "page.html //cdn.example/a.js",
+      "page.html https://cdn.jsdelivr.net/npm/pele@1/x.js",
       "page.html https://img.example/b.png",
       "page.html https://media.example/p.jpg",
       "page.html https://style.example/i.png",

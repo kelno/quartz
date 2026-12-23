@@ -59,9 +59,8 @@ It deliberately fails the build when:
 
 - a required local attachment cannot be resolved;
 - a short attachment name is ambiguous;
-- a published note transcludes an unpublished Markdown note, or names one in an HTML `src` or
-  `href`;
-- a reference-style Markdown link (`[text][ref]`) names a vault file;
+- a published note transcludes an unpublished Markdown note, or names one in a quoted HTML `src`
+  or `href`;
 - two files would be published at the same site path (two permalinks that differ only by case,
   or two attachments with the same file name in different folders); or
 - a selected source file changes while the publication snapshot is being copied.

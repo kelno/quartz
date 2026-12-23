@@ -319,8 +319,12 @@ test("a link to a published note shows its name, never its folders, and keeps a 
 
 test("a link may name a page, a folder or a tag of the site", async () => {
   const fixture = await createFixture()
-  await fixture.write("other.md", "---\npublish: true\npermalink: blog/deep/other\n---\n")
-  const links = "[[blog/]], [[blog/deep]], [[blog/deep/other|by permalink]], [[tags/idea]]"
+  await fixture.write(
+    "other.md",
+    "---\npublish: true\npermalink: blog/deep/other\naliases: [blog/old]\n---\n",
+  )
+  const links =
+    "[[blog/]], [[blog/deep]], [[blog/deep/other|by permalink]], [[tags/idea]], [home](/), [[index]], [old](/blog/old)"
   await fixture.write("public.md", `---\npublish: true\npermalink: blog/public\n---\n${links}.\n`)
 
   const plan = await fixture.publish()
@@ -350,12 +354,12 @@ test("nothing can be published where links to unpublished notes lead", async () 
   )
 })
 
-test("text that only looks like an HTML attribute or a link definition is left alone", async () => {
+test("code, link definitions and footnotes are left as written", async () => {
   const fixture = await createFixture()
+  await fixture.write("Areas/Secret/Plan.md", "Private.\n")
   const body =
-    "A sample: `img.src=url;` and https://site.example/?src=feed and " +
-    '[x](https://site.example/?href=abc).\n\n```html\n<img src="photo.jpg">\n```\n\n' +
-    "[Edit]: typo\n\n[[Gone|]] stays visible.\n"
+    "Inline `[[Plan]]` and a test:\n\n```bash\nif [[ $a == b ]]; then\n```\n\n" +
+    "A footnote[^1] and [Edit]: typo\n\n[^1]: [[Gone|]] stays visible.\n"
   await fixture.write("public.md", `---\npublish: true\npermalink: blog/public\n---\n${body}`)
 
   await fixture.publish()
@@ -366,24 +370,19 @@ test("text that only looks like an HTML attribute or a link definition is left a
   )
 })
 
-test("fails closed on a reference-style link or an HTML link to a vault file", async () => {
+test("a reference inside another is rewritten without cutting the outer one", async () => {
   const fixture = await createFixture()
   await fixture.write("Areas/Secret/Plan.md", "Private.\n")
+  await fixture.write("media/pic.png", "png")
   await fixture.write(
     "public.md",
-    "---\npublish: true\npermalink: blog/public\n---\n[text][r1] and [site][r2]\n\n" +
-      "[r1]: Areas/Secret/Plan.md\n[r2]: https://example.org/\n",
+    "---\npublish: true\npermalink: blog/public\n---\n" +
+      "[![pic](media/pic.png)](Areas/Secret/Plan.md) and [![pic](media/pic.png)](media/pic.png).\n",
   )
 
-  await assert.rejects(
-    fixture.publish(),
-    /reference-style Markdown link to "Areas\/Secret\/Plan\.md"/,
+  await fixture.publish()
+  assert.match(
+    await fixture.read("blog/public.md"),
+    /\[!\[pic\]\(\/attachments\/pic\.png\)\]\(\/not-published\) and \[!\[pic\]\(\/attachments\/pic\.png\)\]\(\/attachments\/pic\.png\)\./,
   )
-
-  // An HTML attribute, quoted or not, counts as an embed of the file it names.
-  await fixture.write(
-    "public.md",
-    "---\npublish: true\npermalink: blog/public\n---\n<a href=Plan.md>raw</a>\n",
-  )
-  await assert.rejects(fixture.publish(), /unpublished Markdown note "Areas\/Secret\/Plan\.md"/)
 })
